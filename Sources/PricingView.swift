@@ -28,8 +28,9 @@ struct PricingView: View {
             }
             .padding(.horizontal, 24)
             .padding(.top, 22)
-            .padding(.bottom, 150)
+            .padding(.bottom, 24)
         }
+        .padding(.bottom, 112)
         .background(cBg)
         .refreshable { await store.loadPrices() }
         .task { await store.loadPrices() }
@@ -44,7 +45,7 @@ struct PricingView: View {
                     .padding(.horizontal, 18)
                     .padding(.vertical, 10)
                     .background(Capsule().fill(Color.black.opacity(0.8)))
-                    .padding(.bottom, 150)
+                    .padding(.bottom, 24)
             }
         }
     }

@@ -7,6 +7,7 @@ struct RedpackView: View {
     @State private var message: String = ""
     @State private var busy: Bool = false
     @State private var expanded: Set<Int> = []
+    @State private var devPanelHeight: CGFloat = 0
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -25,8 +26,9 @@ struct RedpackView: View {
             }
             .padding(.horizontal, 24)
             .padding(.top, 22)
-            .padding(.bottom, 150)
+            .padding(.bottom, 24)
         }
+        .padding(.bottom, 112)
         .background(cBg)
         .refreshable { await store.loadKouling() }
         .task {
@@ -136,6 +138,9 @@ struct RedpackView: View {
                     DeviceGridView(devices: devices)
                 }
             }
+            .background(GeometryReader { g in
+                Color.clear.preference(key: PanelHeightKey.self, value: g.size.height)
+            })
             PanelBox {
                 VStack(alignment: .leading, spacing: 0) {
                     PanelHeading(eyebrow: "RESULTS", title: "最近领取")
@@ -143,7 +148,10 @@ struct RedpackView: View {
                     ResultsListView(rows: results)
                 }
             }
-            .frame(width: 280)
+            .frame(width: 280, height: devPanelHeight > 0 ? devPanelHeight : nil)
+        }
+        .onPreferenceChange(PanelHeightKey.self) { h in
+            devPanelHeight = h
         }
         .padding(.bottom, 12)
     }
@@ -343,5 +351,12 @@ struct HistoryDeviceRow: View {
                 .frame(width: 76, alignment: .trailing)
         }
         .padding(.vertical, 5)
+    }
+}
+
+struct PanelHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
