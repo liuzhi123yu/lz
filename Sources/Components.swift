@@ -39,6 +39,7 @@ struct SectionRowLine: View {
 
 struct AppHeader: View {
     @ObservedObject var store: Store
+    var onRefresh: (Bool) -> Void = { _ in }
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -52,7 +53,10 @@ struct AppHeader: View {
             }
             Spacer(minLength: 12)
             Button {
-                Task { await store.runRefresh() }
+                Task {
+                    let ok = await store.runRefresh()
+                    onRefresh(ok)
+                }
             } label: {
                 Text("刷新数据")
                     .font(.app(19.2, .semibold))

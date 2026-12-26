@@ -88,8 +88,9 @@ final class Store: ObservableObject {
         }
     }
 
-    func runRefresh() async {
-        if refreshing { return }
+    @discardableResult
+    func runRefresh() async -> Bool {
+        if refreshing { return false }
         refreshing = true
         runMessage = "正在刷新数据"
         defer { refreshing = false }
@@ -97,7 +98,7 @@ final class Store: ObservableObject {
             let r = try await post("/api/run", body: [:], headers: ["X-Run": "1"])
             if let busy = r["busy"] as? Bool, busy {
                 runMessage = (r["reason"] as? String) ?? "已有任务运行中"
-                return
+                return false
             }
             for _ in 0..<45 {
                 try await Task.sleep(nanoseconds: 1_200_000_000)
@@ -106,8 +107,10 @@ final class Store: ObservableObject {
             }
             try await loadOverviewIfPossible()
             runMessage = "数据已更新"
+            return true
         } catch {
             runMessage = error.localizedDescription
+            return false
         }
     }
 
