@@ -71,6 +71,7 @@ final class ChatModel: ObservableObject {
     @Published var loadingConvs: Bool = false
     @Published var loadingMsgs: Bool = false
     @Published var errorText: String = ""
+    @Published var convError: String = ""
 
     static let window: Double = 600
 
@@ -81,7 +82,11 @@ final class ChatModel: ObservableObject {
     private var hidden: [String: Double] = [:]
 
     init() {
-        if let h = UserDefaults.standard.dictionary(forKey: "chat_hidden") as? [String: Double] { hidden = h }
+        if let raw = UserDefaults.standard.dictionary(forKey: "chat_hidden") {
+            for (k, v) in raw {
+                if let n = v as? NSNumber { hidden[k] = n.doubleValue }
+            }
+        }
     }
 
     private func saveHidden() { UserDefaults.standard.set(hidden, forKey: "chat_hidden") }
@@ -130,9 +135,9 @@ final class ChatModel: ObservableObject {
                 list.append(c)
             }
             convs = list
-            errorText = ""
+            convError = ""
         } catch {
-            if convs.isEmpty { errorText = "群列表加载失败，下拉重试" }
+            if convs.isEmpty { convError = "群列表加载失败，下拉重试" }
         }
     }
 
@@ -259,7 +264,7 @@ struct ChatHomeView: View {
             ChatListView(model: model, active: active, onOpen: { gid in path.append(gid) })
                 .navigationDestination(for: String.self) { gid in
                     ChatDetailView(model: model, gid: gid, refreshToken: refreshToken,
-                                   name: nameFor(gid))
+                                   name: nameFor(gid), active: active)
                 }
         }
         .task(id: active) {
@@ -310,8 +315,8 @@ struct ChatListView: View {
             .refreshable { await model.fetchConvs() }
 
             if model.convs.isEmpty {
-                if !model.errorText.isEmpty {
-                    Text(model.errorText).font(.app(22)).foregroundColor(cFaint)
+                if !model.convError.isEmpty {
+                    Text(model.convError).font(.app(22)).foregroundColor(cFaint)
                 } else {
                     Text("暂无群聊").font(.app(22)).foregroundColor(cFaint)
                 }
@@ -364,6 +369,7 @@ final class ChatAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var durations: [Double: Double] = [:]
     private var player: AVAudioPlayer?
     private var task: Task<Void, Never>? = nil
+    private var gen: Int = 0
 
     func toggle(ts: Double) {
         if let cur = currentTs, abs(cur - ts) < 0.001, let p = player {
@@ -371,6 +377,8 @@ final class ChatAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         stop()
+        gen += 1
+        let myGen = gen
         loadingTs = ts
         task = Task { [weak self] in
             guard let self = self else { return }
@@ -382,8 +390,8 @@ final class ChatAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             if Task.isCancelled { return }
             DispatchQueue.main.async {
+                guard self.gen == myGen else { return }
                 self.loadingTs = nil
-                if Task.isCancelled { return }
                 if !FileManager.default.fileExists(atPath: file.path) { return }
                 do {
                     try AVAudioSession.sharedInstance().setCategory(.playback)
@@ -402,6 +410,7 @@ final class ChatAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func stop() {
+        gen += 1
         task?.cancel(); task = nil
         player?.stop(); player = nil
         currentTs = nil
@@ -546,6 +555,7 @@ struct ChatDetailView: View {
     let gid: String
     let refreshToken: Int
     let name: String
+    let active: Bool
 
     @StateObject private var audio = ChatAudioPlayer()
     @State private var atBottom: Bool = true
@@ -555,6 +565,18 @@ struct ChatDetailView: View {
     @State private var editTarget: [String: Any]? = nil
     @State private var editText: String = ""
     @State private var lastCount: Int = -1
+    @State private var zoom: CGFloat = 1.0
+    @State private var baseZoom: CGFloat = 1.0
+
+    private var rowItems: [MsgRow] {
+        var out: [MsgRow] = []
+        for (i, m) in model.msgs.enumerated() {
+            let mid = str(m["mid"])
+            let key = mid.isEmpty ? ("ts" + ChatCache.tsKey(num(m["ts"]))) : mid
+            out.append(MsgRow(id: key, idx: i, m: m))
+        }
+        return out
+    }
 
     var body: some View {
         GeometryReader { outer in
@@ -570,8 +592,8 @@ struct ChatDetailView: View {
                                 Text("十分钟内无消息").font(.app(22)).foregroundColor(cFaint)
                                     .frame(maxWidth: .infinity).padding(.top, 40)
                             }
-                            ForEach(Array(model.msgs.enumerated()), id: \.offset) { idx, m in
-                                messageRow(idx: idx, m: m)
+                            ForEach(rowItems) { row in
+                                messageRow(idx: row.idx, m: row.m)
                             }
                             Color.clear
                                 .frame(height: 1)
@@ -619,6 +641,14 @@ struct ChatDetailView: View {
                         Color.black.ignoresSafeArea()
                         if let im = viewerImage {
                             Image(uiImage: im).resizable().scaledToFit().padding(8)
+                                .scaleEffect(zoom)
+                                .gesture(MagnificationGesture()
+                                    .onChanged { v in
+                                        zoom = min(4.0, max(1.0, baseZoom * v))
+                                    }
+                                    .onEnded { _ in
+                                        baseZoom = zoom
+                                    })
                         } else {
                             ProgressView().tint(.white)
                         }
@@ -626,6 +656,8 @@ struct ChatDetailView: View {
                     .onTapGesture {
                         viewerTs = nil
                         viewerImage = nil
+                        zoom = 1.0
+                        baseZoom = 1.0
                     }
                     .contextMenu {
                         Button {
@@ -640,10 +672,18 @@ struct ChatDetailView: View {
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { model.startGroup(gid) }
+        .onAppear { if active { model.startGroup(gid) } }
         .onDisappear {
             audio.stop()
             model.stopGroup()
+        }
+        .onChange(of: active) { on in
+            if on {
+                model.startGroup(gid)
+            } else {
+                audio.stop()
+                model.stopGroup()
+            }
         }
         .onChange(of: refreshToken) { _ in
             Task { await model.reloadGroup(gid) }
@@ -692,6 +732,8 @@ struct ChatDetailView: View {
                 ChatVoiceBar(ts: ts, audio: audio)
             } else if !imageURL.isEmpty {
                 ChatImageView(ts: ts) { img, t in
+                    zoom = 1.0
+                    baseZoom = 1.0
                     viewerImage = img
                     viewerTs = t
                 }
@@ -768,6 +810,12 @@ struct ChatDetailView: View {
             }
         }
     }
+}
+
+struct MsgRow: Identifiable {
+    let id: String
+    let idx: Int
+    let m: [String: Any]
 }
 
 struct BottomYKey: PreferenceKey {
