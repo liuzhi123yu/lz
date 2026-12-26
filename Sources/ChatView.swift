@@ -31,6 +31,24 @@ final class ChatCache {
 
     static func tsKey(_ ts: Double) -> String { return String(format: "%.3f", ts) }
 
+    // 时间戳可能在不同群聊中重复，缓存键必须同时包含群聊和消息身份。
+    private static func component(_ value: String) -> String {
+        Data(value.utf8)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    static func mediaKey(gid: String, mid: String, ts: Double) -> String {
+        let identity = mid.isEmpty ? tsKey(ts) : mid
+        return "g_\(component(gid))_m_\(component(identity))"
+    }
+
+    private static func groupPrefix(_ gid: String) -> String {
+        "g_\(component(gid))_"
+    }
+
     func file(_ name: String) -> URL { return dir.appendingPathComponent(name) }
 
     func image(key: String) -> UIImage? {
@@ -47,11 +65,23 @@ final class ChatCache {
         try? data.write(to: dir.appendingPathComponent(key))
     }
 
-    func remove(ts: Double) {
-        let s = ChatCache.tsKey(ts)
-        for k in ["img_" + s, "thumb_" + s, "voice_" + s + ".wav", "voice_" + s] {
+    func remove(key: String) {
+        for k in ["img_" + key, "thumb_" + key, "voice_" + key + ".wav", "voice_" + key] {
             mem.removeObject(forKey: k as NSString)
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(k))
+        }
+    }
+
+    func clearGroup(gid: String) {
+        let prefix = ChatCache.groupPrefix(gid)
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        for file in files {
+            let name = file.lastPathComponent
+            let bare = name.replacingOccurrences(of: "^(img_|thumb_|voice_)", with: "", options: .regularExpression)
+            if bare.hasPrefix(prefix) {
+                mem.removeObject(forKey: name as NSString)
+                try? FileManager.default.removeItem(at: file)
+            }
         }
     }
 
@@ -79,6 +109,7 @@ final class ChatModel: ObservableObject {
     private var since: Double = 0
     private var msgTask: Task<Void, Never>? = nil
     private var hidden: [String: Double] = [:]
+    private var currentGid: String = ""
 
     init() {
         if let raw = UserDefaults.standard.dictionary(forKey: "chat_hidden") {
@@ -160,7 +191,7 @@ final class ChatModel: ObservableObject {
         hidden[gid] = Date().timeIntervalSince1970
         saveHidden()
         convs.removeAll { str($0["gid"]) == gid }
-        ChatCache.shared.clearAll()
+        ChatCache.shared.clearGroup(gid: gid)
     }
 
     // MARK: 群消息
@@ -171,6 +202,7 @@ final class ChatModel: ObservableObject {
 
     func startGroup(_ gid: String) {
         stopGroup()
+        currentGid = gid
         msgs = []
         since = 0
         loadingMsgs = true
@@ -245,7 +277,13 @@ final class ChatModel: ObservableObject {
         }
         if !removed.isEmpty {
             msgs = kept
-            for m in removed { ChatCache.shared.remove(ts: num(m["ts"])) }
+            for m in removed {
+                ChatCache.shared.remove(key: ChatCache.mediaKey(
+                    gid: currentGid,
+                    mid: str(m["mid"]),
+                    ts: num(m["ts"])
+                ))
+            }
         }
     }
 }
@@ -256,6 +294,7 @@ struct ChatHomeView: View {
     let active: Bool
     let refreshToken: Int
     @StateObject private var model = ChatModel()
+    @StateObject private var audio = ChatAudioPlayer()
     @State private var path: [String] = []
 
     var body: some View {
@@ -263,7 +302,7 @@ struct ChatHomeView: View {
             ChatListView(model: model, onOpen: { gid in path.append(gid) })
                 .navigationDestination(for: String.self) { gid in
                     ChatDetailView(model: model, gid: gid, refreshToken: refreshToken,
-                                   name: nameFor(gid), active: active)
+                                   name: nameFor(gid), active: active, audio: audio)
                 }
         }
         .task(id: active) {
@@ -291,45 +330,60 @@ struct ChatListView: View {
     @ObservedObject var model: ChatModel
     let onOpen: (String) -> Void
 
-    var body: some View {
-        ZStack {
-            List {
-                ForEach(Array(model.convs.enumerated()), id: \.offset) { _, c in
-                    rowView(c)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
-                        .listRowSeparator(.visible)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
-                                model.deleteConv(gid: str(c["gid"]))
-                            } label: {
-                                Text("删除")
-                            }
-                        }
-                }
-            }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .refreshable { await model.fetchConvs() }
-
-
-            if model.convs.isEmpty {
-                if model.loadingConvs {
-                    ProgressView()
-                } else if !model.convError.isEmpty {
-                    Text(model.convError).font(.app(22)).foregroundColor(cFaint)
-                } else {
-                    Text("暂无群聊").font(.app(22)).foregroundColor(cFaint)
-                }
-            }
+    private var rows: [ChatConversationRow] {
+        var seen = Set<String>()
+        return model.convs.compactMap { conversation in
+            let gid = str(conversation["gid"])
+            guard !gid.isEmpty, seen.insert(gid).inserted else { return nil }
+            return ChatConversationRow(id: gid, data: conversation)
         }
-        .padding(.top, 8)
-        .padding(.bottom, 112)
-        .background(Color(hex: 0xF2F2F5).ignoresSafeArea())
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let visibleHeight = ChatLayout.visibleHeight(for: geo.size.height)
+            let rowHeight = visibleHeight / ChatLayout.visibleRows
+            ZStack {
+                List {
+                    ForEach(rows) { row in
+                        rowView(row.data, height: rowHeight)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
+                            .listRowSeparator(.visible)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    model.deleteConv(gid: row.id)
+                                } label: {
+                                    Text("删除")
+                                }
+                            }
+                    }
+                }
+                .frame(height: visibleHeight)
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(cLine).frame(height: 1).allowsHitTesting(false)
+                }
+                .refreshable { await model.fetchConvs() }
+
+                if model.convs.isEmpty {
+                    if model.loadingConvs {
+                        ProgressView()
+                    } else if !model.convError.isEmpty {
+                        Text(model.convError).font(.app(22)).foregroundColor(cFaint)
+                    } else {
+                        Text("暂无群聊").font(.app(22)).foregroundColor(cFaint)
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(Color.white.ignoresSafeArea())
+        }
         .navigationTitle("聊天")
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func rowView(_ c: [String: Any]) -> some View {
+    private func rowView(_ c: [String: Any], height: CGFloat) -> some View {
         let gid = str(c["gid"])
         let name = str(c["name"])
         let ts = num(c["lastTs"])
@@ -361,22 +415,39 @@ struct ChatListView: View {
             .buttonStyle(.plain)
         }
         .padding(.vertical, 8)
+        .frame(height: height)
     }
+}
+
+private enum ChatLayout {
+    // 群聊列表和聊天详情共用同一条底部基线，底部导航区域保持白色。
+    static let visibleRows: CGFloat = 18
+    static let navReserve: CGFloat = 108
+    static let minimumRowHeight: CGFloat = 64
+    static func visibleHeight(for totalHeight: CGFloat) -> CGFloat {
+        max(minimumRowHeight * visibleRows, totalHeight - navReserve)
+    }
+}
+
+private struct ChatConversationRow: Identifiable {
+    let id: String
+    let data: [String: Any]
 }
 
 // MARK: - 语音播放器（全局一个实例，播新的自动停旧的）
 
 final class ChatAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var currentTs: Double? = nil
+    @Published var currentKey: String? = nil
     @Published var playing: Bool = false
     @Published var loadingTs: Double? = nil
-    @Published var durations: [Double: Double] = [:]
+    @Published var durations: [String: Double] = [:]
     private var player: AVAudioPlayer?
     private var task: Task<Void, Never>? = nil
     private var gen: Int = 0
 
-    func toggle(ts: Double) {
-        if let cur = currentTs, abs(cur - ts) < 0.001, let p = player {
+    func toggle(ts: Double, cacheKey: String) {
+        if currentKey == cacheKey, let p = player {
             if p.isPlaying { p.pause(); playing = false } else { p.play(); playing = true }
             return
         }
@@ -386,7 +457,7 @@ final class ChatAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         loadingTs = ts
         task = Task { [weak self] in
             guard let self = self else { return }
-            let key = ChatCache.tsKey(ts)
+            let key = cacheKey
             let file = ChatCache.shared.file("voice_" + key + ".wav")
             if !FileManager.default.fileExists(atPath: file.path),
                let data = await ChatNet.loadData(URL(string: ChatNet.base + "/voice_audio?ts=\(ts)")!, timeout: 40) {
@@ -404,8 +475,9 @@ final class ChatAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     p.delegate = self
                     p.prepareToPlay()
                     self.player = p
-                    self.durations[ts] = p.duration
+                    self.durations[cacheKey] = p.duration
                     self.currentTs = ts
+                    self.currentKey = cacheKey
                     self.playing = true
                     p.play()
                 } catch { }
@@ -418,6 +490,7 @@ final class ChatAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         task?.cancel(); task = nil
         player?.stop(); player = nil
         currentTs = nil
+        currentKey = nil
         playing = false
         loadingTs = nil
     }
@@ -427,6 +500,7 @@ final class ChatAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if self.player === player {
                 self.player = nil
                 self.currentTs = nil
+                self.currentKey = nil
                 self.playing = false
             }
         }
@@ -475,6 +549,7 @@ func chatTimeText(_ raw: String) -> String {
 // MARK: - 图片
 
 struct ChatImageView: View {
+    let cacheKey: String
     let ts: Double
     let onTap: (UIImage?, Double) -> Void
     @State private var thumb: UIImage?
@@ -507,19 +582,18 @@ struct ChatImageView: View {
     }
 
     private func load() async {
-        let k = ChatCache.tsKey(ts)
-        if let t = ChatCache.shared.image(key: "thumb_" + k) { thumb = t }
-        if let f = ChatCache.shared.image(key: "img_" + k) { full = f; return }
+        if let t = ChatCache.shared.image(key: "thumb_" + cacheKey) { thumb = t }
+        if let f = ChatCache.shared.image(key: "img_" + cacheKey) { full = f; return }
         if thumb == nil {
             if let data = await ChatNet.loadData(URL(string: ChatNet.base + "/chat_img?ts=\(ts)&thumb=1")!),
                let im = UIImage(data: data) {
-                ChatCache.shared.saveImage(key: "thumb_" + k, image: im, data: data)
+                ChatCache.shared.saveImage(key: "thumb_" + cacheKey, image: im, data: data)
                 thumb = im
             }
         }
         if let data = await ChatNet.loadData(URL(string: ChatNet.base + "/chat_img?ts=\(ts)")!, timeout: 60),
            let im = UIImage(data: data) {
-            ChatCache.shared.saveImage(key: "img_" + k, image: im, data: data)
+            ChatCache.shared.saveImage(key: "img_" + cacheKey, image: im, data: data)
             full = im
         }
     }
@@ -528,19 +602,19 @@ struct ChatImageView: View {
 // MARK: - 语音条
 
 struct ChatVoiceBar: View {
+    let cacheKey: String
     let ts: Double
     @ObservedObject var audio: ChatAudioPlayer
 
     private var isCurrent: Bool {
-        if let c = audio.currentTs { return abs(c - ts) < 0.001 }
-        return false
+        audio.currentKey == cacheKey
     }
     private var isLoading: Bool {
         if let c = audio.loadingTs { return abs(c - ts) < 0.001 }
         return false
     }
     private var label: String {
-        if let d = audio.durations[ts] {
+        if let d = audio.durations[cacheKey] {
             return "语音 " + String(format: "%.0f″", max(1.0, d))
         }
         return "语音"
@@ -548,7 +622,7 @@ struct ChatVoiceBar: View {
 
     var body: some View {
         Button {
-            audio.toggle(ts: ts)
+            audio.toggle(ts: ts, cacheKey: cacheKey)
         } label: {
             HStack(spacing: 8) {
                 if isLoading {
@@ -579,10 +653,11 @@ struct ChatDetailView: View {
     let name: String
     let active: Bool
 
-    @StateObject private var audio = ChatAudioPlayer()
+    @ObservedObject var audio: ChatAudioPlayer
     @State private var atBottom: Bool = true
     @State private var banner: String? = nil
     @State private var viewerTs: Double? = nil
+    @State private var viewerCacheKey: String? = nil
     @State private var viewerImage: UIImage? = nil
     @State private var editTarget: [String: Any]? = nil
     @State private var editText: String = ""
@@ -610,8 +685,8 @@ struct ChatDetailView: View {
 
     var body: some View {
         GeometryReader { outer in
+            let visibleHeight = ChatLayout.visibleHeight(for: outer.size.height)
             ZStack(alignment: .bottom) {
-                Color(hex: 0xF2F2F5).ignoresSafeArea()
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(alignment: .leading, spacing: 0) {
@@ -639,11 +714,16 @@ struct ChatDetailView: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.top, 8)
-                        .padding(.bottom, 24)
+                        .padding(.bottom, 0)
                     }
                     .coordinateSpace(name: "chatScroll")
+                    .frame(height: visibleHeight)
+                    .background(Color(hex: 0xF2F2F5))
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(cLine).frame(height: 1).allowsHitTesting(false)
+                    }
                     .onPreferenceChange(BottomYKey.self) { y in
-                        atBottom = y >= outer.size.height - 70
+                        atBottom = y >= visibleHeight - 70
                     }
                     .refreshable { await model.reloadGroup(gid) }
                     .onChange(of: model.msgs.count) { n in
@@ -689,6 +769,7 @@ struct ChatDetailView: View {
                     }
                     .onTapGesture {
                         viewerTs = nil
+                        viewerCacheKey = nil
                         viewerImage = nil
                         zoom = 1.0
                         baseZoom = 1.0
@@ -700,11 +781,14 @@ struct ChatDetailView: View {
                             Label("保存到相册", systemImage: "square.and.arrow.down")
                         }
                     }
-                    .task(id: ts) { await loadViewer(ts) }
+                    .task(id: viewerCacheKey) {
+                        if let key = viewerCacheKey { await loadViewer(ts, cacheKey: key) }
+                    }
                 }
             }
         }
-        .padding(.bottom, 112)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.white.ignoresSafeArea())
         .navigationTitle(titleName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -760,6 +844,7 @@ struct ChatDetailView: View {
         let audioURL = str(m["audio"])
         let imageURL = str(m["image"])
         let ts = num(m["ts"])
+        let mediaKey = ChatCache.mediaKey(gid: gid, mid: str(m["mid"]), ts: ts)
         let sender = str(m["sender"])
         let prevSender: String = idx > 0 ? str(model.msgs[idx - 1]["sender"]) : ""
         let showWho = prevSender != sender
@@ -772,7 +857,11 @@ struct ChatDetailView: View {
             }
             if !audioURL.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    ChatVoiceBar(ts: ts, audio: audio)
+                    ChatVoiceBar(
+                        cacheKey: mediaKey,
+                        ts: ts,
+                        audio: audio
+                    )
                     let vt = chatVoiceText(text)
                     if !vt.isEmpty {
                         Text(vt)
@@ -786,11 +875,15 @@ struct ChatDetailView: View {
                     }
                 }
             } else if !imageURL.isEmpty {
-                ChatImageView(ts: ts) { img, t in
+                ChatImageView(
+                    cacheKey: mediaKey,
+                    ts: ts
+                ) { img, t in
                     zoom = 1.0
                     baseZoom = 1.0
                     viewerImage = img
                     viewerTs = t
+                    viewerCacheKey = mediaKey
                 }
             } else {
                 Text(text)
@@ -851,8 +944,8 @@ struct ChatDetailView: View {
         }
     }
 
-    private func loadViewer(_ ts: Double) async {
-        let k = ChatCache.tsKey(ts)
+    private func loadViewer(_ ts: Double, cacheKey: String) async {
+        let k = cacheKey
         if let f = ChatCache.shared.image(key: "img_" + k) {
             DispatchQueue.main.async { viewerImage = f }
             return
