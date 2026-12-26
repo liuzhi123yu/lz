@@ -135,7 +135,13 @@ final class ChatModel: ObservableObject {
                 }
                 list.append(c)
             }
-            convs = list
+            let nowTs = Date().timeIntervalSince1970
+            var activeList: [[String: Any]] = []
+            var idleList: [[String: Any]] = []
+            for c in list {
+                if (nowTs - num(c["lastTs"])) <= 600 { activeList.append(c) } else { idleList.append(c) }
+            }
+            convs = activeList + idleList
             convError = ""
         } catch {
             if convs.isEmpty { convError = "群列表加载失败，下拉重试" }
