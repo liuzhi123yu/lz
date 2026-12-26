@@ -322,10 +322,11 @@ struct ChatListView: View {
                 }
             }
         }
-        .padding(.top, 22)
+        .padding(.top, 8)
         .padding(.bottom, 112)
         .background(Color(hex: 0xF2F2F5).ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationTitle("聊天")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func rowView(_ c: [String: Any]) -> some View {
@@ -638,11 +639,11 @@ struct ChatDetailView: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.top, 8)
-                        .padding(.bottom, 140)
+                        .padding(.bottom, 24)
                     }
                     .coordinateSpace(name: "chatScroll")
                     .onPreferenceChange(BottomYKey.self) { y in
-                        atBottom = (y + 140) <= outer.size.height + 100
+                        atBottom = y >= outer.size.height - 70
                     }
                     .refreshable { await model.reloadGroup(gid) }
                     .onChange(of: model.msgs.count) { n in
@@ -703,6 +704,7 @@ struct ChatDetailView: View {
                 }
             }
         }
+        .padding(.bottom, 112)
         .navigationTitle(titleName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
