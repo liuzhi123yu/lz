@@ -296,7 +296,6 @@ struct ChatListView: View {
 
     var body: some View {
         ZStack {
-            Color(hex: 0xF2F2F5).ignoresSafeArea()
             List {
                 ForEach(Array(model.convs.enumerated()), id: \.offset) { _, c in
                     rowView(c)
@@ -325,6 +324,9 @@ struct ChatListView: View {
                 }
             }
         }
+        .padding(.top, 8)
+        .padding(.bottom, 118)
+        .background(Color(hex: 0xF2F2F5).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
     }
 
