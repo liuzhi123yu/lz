@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: com.liuzhi
   developmentLanguage: zh-Hans
   deploymentTarget:
-    iOS: "14.0"
+    iOS: "16.0"
   createIntermediateGroups: true
 settings:
   base:
