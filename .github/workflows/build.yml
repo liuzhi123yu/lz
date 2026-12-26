@@ -1,0 +1,28 @@
+name: build-ipa
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build
+        run: |
+          set -euo pipefail
+          xcodebuild -project JingYing.xcodeproj -target JingYing -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/JingYing.app out/Payload/
+          cd out
+          zip -qr ../JingYing.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JingYing-ipa
+          path: JingYing.ipa
