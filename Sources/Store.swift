@@ -1,0 +1,117 @@
+import SwiftUI
+
+@MainActor
+final class Store: ObservableObject {
+    @Published var overview: [String: Any]?
+    @Published var kouling: [String: Any]?
+    @Published var prices: [[String: Any]] = []
+    @Published var runMessage: String = ""
+    @Published var refreshing: Bool = false
+
+    private let base = "http://82.157.149.93/liuzhi"
+
+    private func makeError(_ msg: String) -> NSError {
+        return NSError(domain: "board", code: 1, userInfo: [NSLocalizedDescriptionKey: msg])
+    }
+
+    func get(_ path: String) async throws -> [String: Any] {
+        guard let url = URL(string: base + path) else { throw makeError("网址错误") }
+        var req = URLRequest(url: url)
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.timeoutInterval = 25
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
+            throw makeError("HTTP \(http.statusCode)")
+        }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw makeError("接口返回异常")
+        }
+        return obj
+    }
+
+    func post(_ path: String, body: [String: Any], headers: [String: String] = [:]) async throws -> [String: Any] {
+        guard let url = URL(string: base + path) else { throw makeError("网址错误") }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
+            throw makeError("HTTP \(http.statusCode)")
+        }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw makeError("接口返回异常")
+        }
+        if let err = obj["error"] as? String, !err.isEmpty { throw makeError(err) }
+        return obj
+    }
+
+    func loadOverview() async {
+        do {
+            overview = try await get("/api/data")
+        } catch {
+            runMessage = error.localizedDescription
+        }
+    }
+
+    func loadKouling() async {
+        do {
+            kouling = try await get("/api/kouling")
+        } catch {
+            runMessage = error.localizedDescription
+        }
+    }
+
+    func loadPrices() async {
+        do {
+            let d = try await get("/api/price_products")
+            prices = (d["all"] as? [[String: Any]]) ?? []
+        } catch {
+            runMessage = error.localizedDescription
+        }
+    }
+
+    func sendKouling(_ code: String) async throws {
+        let r = try await post("/api/kouling_send", body: ["code": code])
+        if let ok = r["ok"] as? Bool, ok == false {
+            throw makeError((r["error"] as? String) ?? "发送失败")
+        }
+    }
+
+    func togglePrice(name: String, kind: String, enabled: Bool) async throws {
+        let r = try await post("/api/price_product_toggle", body: ["name": name, "kind": kind, "enabled": enabled])
+        if let ok = r["ok"] as? Bool, ok == false {
+            throw makeError((r["error"] as? String) ?? "切换失败")
+        }
+    }
+
+    func runRefresh() async {
+        if refreshing { return }
+        refreshing = true
+        runMessage = "正在刷新数据"
+        defer { refreshing = false }
+        do {
+            let r = try await post("/api/run", body: [:], headers: ["X-Run": "1"])
+            if let busy = r["busy"] as? Bool, busy {
+                runMessage = (r["reason"] as? String) ?? "已有任务运行中"
+                return
+            }
+            for _ in 0..<45 {
+                try await Task.sleep(nanoseconds: 1_200_000_000)
+                let st = try await get("/api/run_status")
+                if let running = st["running"] as? Bool, !running { break }
+            }
+            try await loadOverviewIfPossible()
+            runMessage = "数据已更新"
+        } catch {
+            runMessage = error.localizedDescription
+        }
+    }
+
+    private func loadOverviewIfPossible() async throws {
+        overview = try await get("/api/data")
+    }
+}
