@@ -118,6 +118,8 @@ final class ChatModel: ObservableObject {
     // MARK: 群列表
 
     func fetchConvs() async {
+        if convs.isEmpty { loadingConvs = true }
+        defer { loadingConvs = false }
         do {
             let d = try await getJSON("/all_conversations")
             let items = (d["items"] as? [[String: Any]]) ?? []
@@ -261,7 +263,7 @@ struct ChatHomeView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ChatListView(model: model, active: active, onOpen: { gid in path.append(gid) })
+            ChatListView(model: model, onOpen: { gid in path.append(gid) })
                 .navigationDestination(for: String.self) { gid in
                     ChatDetailView(model: model, gid: gid, refreshToken: refreshToken,
                                    name: nameFor(gid), active: active)
@@ -290,7 +292,6 @@ struct ChatHomeView: View {
 
 struct ChatListView: View {
     @ObservedObject var model: ChatModel
-    let active: Bool
     let onOpen: (String) -> Void
 
     var body: some View {
@@ -315,7 +316,9 @@ struct ChatListView: View {
             .refreshable { await model.fetchConvs() }
 
             if model.convs.isEmpty {
-                if !model.convError.isEmpty {
+                if model.loadingConvs {
+                    ProgressView()
+                } else if !model.convError.isEmpty {
                     Text(model.convError).font(.app(22)).foregroundColor(cFaint)
                 } else {
                     Text("暂无群聊").font(.app(22)).foregroundColor(cFaint)
@@ -450,6 +453,18 @@ func chatCleanCode(_ text: String) -> String {
     return out
 }
 
+
+func chatTimeText(_ raw: String) -> String {
+    if raw.count >= 14 {
+        let datePart = String(raw.prefix(5))
+        let hm = String(raw.dropFirst(raw.count - 8).prefix(5))
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd"
+        let today = f.string(from: Date())
+        return datePart == today ? hm : datePart + " " + hm
+    }
+    return raw
+}
 // MARK: - 图片
 
 struct ChatImageView: View {
@@ -585,12 +600,16 @@ struct ChatDetailView: View {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            if model.msgs.isEmpty && !model.errorText.isEmpty {
-                                Text(model.errorText).font(.app(22)).foregroundColor(cFaint)
-                                    .frame(maxWidth: .infinity).padding(.top, 40)
-                            } else if model.msgs.isEmpty {
-                                Text("十分钟内无消息").font(.app(22)).foregroundColor(cFaint)
-                                    .frame(maxWidth: .infinity).padding(.top, 40)
+                            if model.msgs.isEmpty {
+                                if model.loadingMsgs {
+                                    ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                                } else if !model.errorText.isEmpty {
+                                    Text(model.errorText).font(.app(22)).foregroundColor(cFaint)
+                                        .frame(maxWidth: .infinity).padding(.top, 40)
+                                } else {
+                                    Text("十分钟内无消息").font(.app(22)).foregroundColor(cFaint)
+                                        .frame(maxWidth: .infinity).padding(.top, 40)
+                                }
                             }
                             ForEach(rowItems) { row in
                                 messageRow(idx: row.idx, m: row.m)
@@ -609,7 +628,7 @@ struct ChatDetailView: View {
                     }
                     .coordinateSpace(name: "chatScroll")
                     .onPreferenceChange(BottomYKey.self) { y in
-                        atBottom = y <= outer.size.height - 40
+                        atBottom = (y + 140) <= outer.size.height + 100
                     }
                     .refreshable { await model.reloadGroup(gid) }
                     .onChange(of: model.msgs.count) { n in
@@ -723,7 +742,7 @@ struct ChatDetailView: View {
         let showWho = prevSender != sender
         VStack(alignment: .leading, spacing: 4) {
             if showWho {
-                Text(sender + "  " + str(m["time"]))
+                Text(sender + "  " + chatTimeText(str(m["time"])))
                     .font(.app(22))
                     .foregroundColor(Color(hex: 0x888888))
                     .padding(.leading, 4)
