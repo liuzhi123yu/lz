@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RedpackView: View {
     @ObservedObject var store: Store
+    var active: Bool = true
     @State private var input: String = ""
     @State private var message: String = ""
     @State private var busy: Bool = false
@@ -28,6 +29,12 @@ struct RedpackView: View {
         }
         .background(cBg)
         .refreshable { await store.loadKouling() }
+        .task {
+            if store.kouling == nil { await store.loadKouling() }
+        }
+        .onChange(of: active) { on in
+            if on { Task { await store.loadKouling() } }
+        }
     }
 
     private var composer: some View {

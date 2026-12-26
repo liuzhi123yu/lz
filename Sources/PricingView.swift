@@ -2,7 +2,9 @@ import SwiftUI
 
 struct PricingView: View {
     @ObservedObject var store: Store
+    var active: Bool = true
     @State private var busyName: String? = nil
+    @State private var toastText: String? = nil
 
     private var autoOn: [[String: Any]] {
         store.prices.filter { ($0["auto_enabled"] as? Bool) == true }
@@ -31,6 +33,20 @@ struct PricingView: View {
         .background(cBg)
         .refreshable { await store.loadPrices() }
         .task { await store.loadPrices() }
+        .onChange(of: active) { on in
+            if on { Task { await store.loadPrices() } }
+        }
+        .overlay(alignment: .bottom) {
+            if let t = toastText {
+                Text(t)
+                    .font(.app(22, .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(Color.black.opacity(0.8)))
+                    .padding(.bottom, 150)
+            }
+        }
     }
 
     private var hero: some View {
@@ -86,6 +102,10 @@ struct PricingView: View {
             do {
                 try await store.togglePrice(name: name, kind: "auto", enabled: !isAuto)
                 await store.loadPrices()
+                toastText = "商品策略已更新"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    if toastText == "商品策略已更新" { toastText = nil }
+                }
             } catch {
                 store.runMessage = error.localizedDescription
             }

@@ -1,0 +1,778 @@
+import SwiftUI
+import AVFoundation
+import UIKit
+import Combine
+
+// MARK: - 网络 + 缓存
+
+enum ChatNet {
+    static let base = "http://82.157.149.93:8081"
+    static func loadData(_ url: URL, timeout: TimeInterval = 30) async -> Data? {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = timeout
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        do {
+            let (d, _) = try await URLSession.shared.data(for: req)
+            return d
+        } catch { return nil }
+    }
+}
+
+final class ChatCache {
+    static let shared = ChatCache()
+    private let mem = NSCache<NSString, UIImage>()
+    let dir: URL
+
+    init() {
+        let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("chatmedia", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        dir = u
+    }
+
+    static func tsKey(_ ts: Double) -> String { return String(format: "%.3f", ts) }
+
+    func file(_ name: String) -> URL { return dir.appendingPathComponent(name) }
+
+    func image(key: String) -> UIImage? {
+        if let im = mem.object(forKey: key as NSString) { return im }
+        if let d = try? Data(contentsOf: dir.appendingPathComponent(key)), let im = UIImage(data: d) {
+            mem.setObject(im, forKey: key as NSString)
+            return im
+        }
+        return nil
+    }
+
+    func saveImage(key: String, image: UIImage, data: Data) {
+        mem.setObject(image, forKey: key as NSString)
+        try? data.write(to: dir.appendingPathComponent(key))
+    }
+
+    func remove(ts: Double) {
+        let s = ChatCache.tsKey(ts)
+        for k in ["img_" + s, "thumb_" + s, "voice_" + s + ".wav", "voice_" + s] {
+            mem.removeObject(forKey: k as NSString)
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(k))
+        }
+    }
+
+    func clearAll() {
+        mem.removeAllObjects()
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+}
+
+// MARK: - Model
+
+@MainActor
+final class ChatModel: ObservableObject {
+    @Published var convs: [[String: Any]] = []
+    @Published var msgs: [[String: Any]] = []
+    @Published var loadingConvs: Bool = false
+    @Published var loadingMsgs: Bool = false
+    @Published var errorText: String = ""
+
+    static let window: Double = 600
+
+    private let base = ChatNet.base
+    private var since: Double = 0
+    private var msgTask: Task<Void, Never>? = nil
+    private var pruneTask: Task<Void, Never>? = nil
+    private var hidden: [String: Double] = [:]
+
+    init() {
+        if let h = UserDefaults.standard.dictionary(forKey: "chat_hidden") as? [String: Double] { hidden = h }
+    }
+
+    private func saveHidden() { UserDefaults.standard.set(hidden, forKey: "chat_hidden") }
+
+    func getJSON(_ path: String, timeout: TimeInterval = 30) async throws -> [String: Any] {
+        guard let url = URL(string: base + path) else { throw URLError(.badURL) }
+        var req = URLRequest(url: url)
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.timeoutInterval = timeout
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 { throw URLError(.badServerResponse) }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw URLError(.cannotParseResponse) }
+        return obj
+    }
+
+    func postJSON(_ path: String, _ body: [String: Any]) async throws -> [String: Any] {
+        guard let url = URL(string: base + path) else { throw URLError(.badURL) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 { throw URLError(.badServerResponse) }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw URLError(.cannotParseResponse) }
+        return obj
+    }
+
+    // MARK: 群列表
+
+    func fetchConvs() async {
+        do {
+            let d = try await getJSON("/all_conversations")
+            let items = (d["items"] as? [[String: Any]]) ?? []
+            var list: [[String: Any]] = []
+            for c in items {
+                let gid = str(c["gid"])
+                if let del = hidden[gid] {
+                    if num(c["lastTs"]) > del {
+                        hidden.removeValue(forKey: gid)
+                        saveHidden()
+                    } else {
+                        continue
+                    }
+                }
+                list.append(c)
+            }
+            convs = list
+            errorText = ""
+        } catch {
+            if convs.isEmpty { errorText = "群列表加载失败，下拉重试" }
+        }
+    }
+
+    func togglePin(gid: String, pinned: Bool) async {
+        if let i = convs.firstIndex(where: { str($0["gid"]) == gid }) {
+            convs[i]["pinned"] = !pinned
+        }
+        _ = try? await postJSON("/allchat_pin", ["gid": gid, "pinned": !pinned])
+        await fetchConvs()
+    }
+
+    func deleteConv(gid: String) {
+        hidden[gid] = Date().timeIntervalSince1970
+        saveHidden()
+        convs.removeAll { str($0["gid"]) == gid }
+        ChatCache.shared.clearAll()
+    }
+
+    // MARK: 群消息
+
+    private func enc(_ s: String) -> String {
+        return s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s
+    }
+
+    func startGroup(_ gid: String) {
+        stopGroup()
+        msgs = []
+        since = 0
+        loadingMsgs = true
+        errorText = ""
+        msgTask = Task { [weak self] in
+            guard let self = self else { return }
+            await self.reloadGroup(gid)
+            self.loadingMsgs = false
+            while !Task.isCancelled {
+                await self.pollOnce(gid)
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+        pruneTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                if Task.isCancelled { break }
+                self?.prune()
+            }
+        }
+    }
+
+    func stopGroup() {
+        msgTask?.cancel(); msgTask = nil
+        pruneTask?.cancel(); pruneTask = nil
+    }
+
+    func reloadGroup(_ gid: String) async {
+        do {
+            let d = try await getJSON("/all_messages?gid=" + enc(gid))
+            let its = (d["items"] as? [[String: Any]]) ?? []
+            msgs = []
+            since = 0
+            merge(its)
+            if its.isEmpty { since = Date().timeIntervalSince1970 }
+            errorText = ""
+        } catch {
+            if msgs.isEmpty { errorText = "消息加载失败，下拉重试" }
+        }
+    }
+
+    private func pollOnce(_ gid: String) async {
+        do {
+            let d = try await getJSON("/all_messages?gid=" + enc(gid) + "&wait=20&since=" + String(format: "%.3f", since), timeout: 35)
+            let its = (d["items"] as? [[String: Any]]) ?? []
+            if !its.isEmpty { merge(its) }
+        } catch { }
+    }
+
+    private func merge(_ its: [[String: Any]]) {
+        guard !its.isEmpty else { return }
+        var map: [String: [String: Any]] = [:]
+        for m in msgs { map[keyOf(m)] = m }
+        for m in its {
+            map[keyOf(m)] = m
+            let r = num(m["recv"])
+            if r > since { since = r } else {
+                let t = num(m["ts"])
+                if t > since { since = t }
+            }
+        }
+        var arr = Array(map.values)
+        arr.sort { num($0["ts"]) < num($1["ts"]) }
+        msgs = arr
+        prune()
+    }
+
+    private func keyOf(_ m: [String: Any]) -> String {
+        let mid = str(m["mid"])
+        if !mid.isEmpty { return mid }
+        return ChatCache.tsKey(num(m["ts"]))
+    }
+
+    private func prune() {
+        let cut = Date().timeIntervalSince1970 - ChatModel.window
+        var removed: [[String: Any]] = []
+        var kept: [[String: Any]] = []
+        for m in msgs {
+            if num(m["ts"]) >= cut { kept.append(m) } else { removed.append(m) }
+        }
+        if !removed.isEmpty {
+            msgs = kept
+            for m in removed { ChatCache.shared.remove(ts: num(m["ts"])) }
+        }
+    }
+}
+
+// MARK: - 聊天入口（群列表 + 详情）
+
+struct ChatHomeView: View {
+    let active: Bool
+    let refreshToken: Int
+    @StateObject private var model = ChatModel()
+    @State private var path: [String] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ChatListView(model: model, active: active, onOpen: { gid in path.append(gid) })
+                .navigationDestination(for: String.self) { gid in
+                    ChatDetailView(model: model, gid: gid, refreshToken: refreshToken,
+                                   name: nameFor(gid))
+                }
+        }
+        .task(id: active) {
+            guard active else { return }
+            while !Task.isCancelled {
+                await model.fetchConvs()
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+        .onChange(of: refreshToken) { _ in
+            Task { await model.fetchConvs() }
+        }
+    }
+
+    private func nameFor(_ gid: String) -> String {
+        if let c = model.convs.first(where: { str($0["gid"]) == gid }) {
+            let n = str(c["name"])
+            if !n.isEmpty { return n }
+        }
+        return gid
+    }
+}
+
+struct ChatListView: View {
+    @ObservedObject var model: ChatModel
+    let active: Bool
+    let onOpen: (String) -> Void
+
+    var body: some View {
+        ZStack {
+            Color(hex: 0xF2F2F5).ignoresSafeArea()
+            List {
+                ForEach(Array(model.convs.enumerated()), id: \.offset) { _, c in
+                    rowView(c)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
+                        .listRowSeparator(.visible)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                model.deleteConv(gid: str(c["gid"]))
+                            } label: {
+                                Text("删除")
+                            }
+                        }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .refreshable { await model.fetchConvs() }
+
+            if model.convs.isEmpty {
+                if !model.errorText.isEmpty {
+                    Text(model.errorText).font(.app(22)).foregroundColor(cFaint)
+                } else {
+                    Text("暂无群聊").font(.app(22)).foregroundColor(cFaint)
+                }
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func rowView(_ c: [String: Any]) -> some View {
+        let gid = str(c["gid"])
+        let name = str(c["name"])
+        let ts = num(c["lastTs"])
+        let isOld = (Date().timeIntervalSince1970 - ts) > 600
+        let sub = isOld ? "十分钟内无消息" : str(c["lastText"])
+        let pinned = (c["pinned"] as? Bool) ?? false
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name.isEmpty ? gid : name)
+                    .font(.app(26, .semibold))
+                    .foregroundColor(cInk)
+                    .lineLimit(1)
+                Text(sub)
+                    .font(.app(22))
+                    .foregroundColor(Color(hex: 0x888888))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { onOpen(gid) }
+            Button {
+                Task { await model.togglePin(gid: gid, pinned: pinned) }
+            } label: {
+                Text(pinned ? "★" : "☆")
+                    .font(.app(30))
+                    .foregroundColor(pinned ? Color(hex: 0xF59E0B) : Color(hex: 0x9AA5B1))
+                    .frame(width: 56, height: 56)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+// MARK: - 语音播放器（全局一个实例，播新的自动停旧的）
+
+final class ChatAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    @Published var currentTs: Double? = nil
+    @Published var playing: Bool = false
+    @Published var loadingTs: Double? = nil
+    @Published var durations: [Double: Double] = [:]
+    private var player: AVAudioPlayer?
+    private var task: Task<Void, Never>? = nil
+
+    func toggle(ts: Double) {
+        if let cur = currentTs, abs(cur - ts) < 0.001, let p = player {
+            if p.isPlaying { p.pause(); playing = false } else { p.play(); playing = true }
+            return
+        }
+        stop()
+        loadingTs = ts
+        task = Task { [weak self] in
+            guard let self = self else { return }
+            let key = ChatCache.tsKey(ts)
+            let file = ChatCache.shared.file("voice_" + key + ".wav")
+            if !FileManager.default.fileExists(atPath: file.path),
+               let data = await ChatNet.loadData(URL(string: ChatNet.base + "/voice_audio?ts=\(ts)")!, timeout: 40) {
+                try? data.write(to: file)
+            }
+            if Task.isCancelled { return }
+            DispatchQueue.main.async {
+                self.loadingTs = nil
+                if Task.isCancelled { return }
+                if !FileManager.default.fileExists(atPath: file.path) { return }
+                do {
+                    try AVAudioSession.sharedInstance().setCategory(.playback)
+                    try AVAudioSession.sharedInstance().setActive(true)
+                    let p = try AVAudioPlayer(contentsOf: file)
+                    p.delegate = self
+                    p.prepareToPlay()
+                    self.player = p
+                    self.durations[ts] = p.duration
+                    self.currentTs = ts
+                    self.playing = true
+                    p.play()
+                } catch { }
+            }
+        }
+    }
+
+    func stop() {
+        task?.cancel(); task = nil
+        player?.stop(); player = nil
+        currentTs = nil
+        playing = false
+        loadingTs = nil
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        DispatchQueue.main.async {
+            if self.player === player {
+                self.player = nil
+                self.currentTs = nil
+                self.playing = false
+            }
+        }
+    }
+}
+
+// MARK: - 口令清洗
+
+func chatCleanCode(_ text: String) -> String {
+    var s = text
+    s = s.replacingOccurrences(of: "红包", with: "")
+    s = s.replacingOccurrences(of: "口令", with: "")
+    var out = ""
+    for ch in s {
+        var keep = true
+        for sc in ch.unicodeScalars {
+            let v = sc.value
+            let ok = (v >= 0x4E00 && v <= 0x9FFF) || (v >= 0x3400 && v <= 0x4DBF) ||
+                     (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A) ||
+                     (v >= 0x30 && v <= 0x39)
+            if !ok { keep = false; break }
+        }
+        if keep { out.append(ch) }
+    }
+    return out
+}
+
+// MARK: - 图片
+
+struct ChatImageView: View {
+    let ts: Double
+    let onTap: (UIImage?, Double) -> Void
+    @State private var thumb: UIImage?
+    @State private var full: UIImage?
+
+    var body: some View {
+        Group {
+            if let im = full ?? thumb {
+                Image(uiImage: im)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 468, maxHeight: 240, alignment: .leading)
+            } else {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color(hex: 0xE5E6EA))
+                    .frame(width: 220, height: 160)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .onTapGesture { onTap(full ?? thumb, ts) }
+        .contextMenu {
+            Button {
+                if let im = full ?? thumb { UIImageWriteToSavedPhotosAlbum(im, nil, nil, nil) }
+            } label: {
+                Label("保存到相册", systemImage: "square.and.arrow.down")
+            }
+        }
+        .task(id: ts) { await load() }
+    }
+
+    private func load() async {
+        let k = ChatCache.tsKey(ts)
+        if let t = ChatCache.shared.image(key: "thumb_" + k) { thumb = t }
+        if let f = ChatCache.shared.image(key: "img_" + k) { full = f; return }
+        if thumb == nil {
+            if let data = await ChatNet.loadData(URL(string: ChatNet.base + "/chat_img?ts=\(ts)&thumb=1")!),
+               let im = UIImage(data: data) {
+                ChatCache.shared.saveImage(key: "thumb_" + k, image: im, data: data)
+                thumb = im
+            }
+        }
+        if let data = await ChatNet.loadData(URL(string: ChatNet.base + "/chat_img?ts=\(ts)")!, timeout: 60),
+           let im = UIImage(data: data) {
+            ChatCache.shared.saveImage(key: "img_" + k, image: im, data: data)
+            full = im
+        }
+    }
+}
+
+// MARK: - 语音条
+
+struct ChatVoiceBar: View {
+    let ts: Double
+    @ObservedObject var audio: ChatAudioPlayer
+
+    private var isCurrent: Bool {
+        if let c = audio.currentTs { return abs(c - ts) < 0.001 }
+        return false
+    }
+    private var isLoading: Bool {
+        if let c = audio.loadingTs { return abs(c - ts) < 0.001 }
+        return false
+    }
+    private var label: String {
+        if let d = audio.durations[ts] {
+            return "语音 " + String(format: "%.0f″", max(1.0, d))
+        }
+        return "语音"
+    }
+
+    var body: some View {
+        Button {
+            audio.toggle(ts: ts)
+        } label: {
+            HStack(spacing: 8) {
+                if isLoading {
+                    ProgressView().scaleEffect(0.7)
+                } else {
+                    Image(systemName: isCurrent && audio.playing ? "pause.fill" : "speaker.wave.2.fill")
+                        .font(.app(22))
+                        .foregroundColor(Color(hex: 0x1769E0))
+                }
+                Text(label)
+                    .font(.app(24))
+                    .foregroundColor(Color(hex: 0x1A73E8))
+            }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color(hex: 0xE8F0FE)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 聊天详情
+
+struct ChatDetailView: View {
+    @ObservedObject var model: ChatModel
+    let gid: String
+    let refreshToken: Int
+    let name: String
+
+    @StateObject private var audio = ChatAudioPlayer()
+    @State private var atBottom: Bool = true
+    @State private var banner: String? = nil
+    @State private var viewerTs: Double? = nil
+    @State private var viewerImage: UIImage? = nil
+    @State private var editTarget: [String: Any]? = nil
+    @State private var editText: String = ""
+    @State private var lastCount: Int = -1
+
+    var body: some View {
+        GeometryReader { outer in
+            ZStack(alignment: .bottom) {
+                Color(hex: 0xF2F2F5).ignoresSafeArea()
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if model.msgs.isEmpty && !model.errorText.isEmpty {
+                                Text(model.errorText).font(.app(22)).foregroundColor(cFaint)
+                                    .frame(maxWidth: .infinity).padding(.top, 40)
+                            } else if model.msgs.isEmpty {
+                                Text("十分钟内无消息").font(.app(22)).foregroundColor(cFaint)
+                                    .frame(maxWidth: .infinity).padding(.top, 40)
+                            }
+                            ForEach(Array(model.msgs.enumerated()), id: \.offset) { idx, m in
+                                messageRow(idx: idx, m: m)
+                            }
+                            Color.clear
+                                .frame(height: 1)
+                                .id("bottomAnchor")
+                                .background(GeometryReader { g in
+                                    Color.clear.preference(key: BottomYKey.self,
+                                                           value: g.frame(in: .named("chatScroll")).minY)
+                                })
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 8)
+                        .padding(.bottom, 140)
+                    }
+                    .coordinateSpace(name: "chatScroll")
+                    .onPreferenceChange(BottomYKey.self) { y in
+                        atBottom = y <= outer.size.height - 40
+                    }
+                    .refreshable { await model.reloadGroup(gid) }
+                    .onChange(of: model.msgs.count) { n in
+                        if model.msgs.isEmpty { return }
+                        let first = lastCount < 0
+                        lastCount = n
+                        if atBottom || first {
+                            DispatchQueue.main.async {
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    proxy.scrollTo("bottomAnchor", anchor: .bottom)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if let b = banner {
+                    Text(b)
+                        .font(.app(22, .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(Color.black.opacity(0.8)))
+                        .padding(.bottom, 150)
+                }
+
+                if let ts = viewerTs {
+                    ZStack {
+                        Color.black.ignoresSafeArea()
+                        if let im = viewerImage {
+                            Image(uiImage: im).resizable().scaledToFit().padding(8)
+                        } else {
+                            ProgressView().tint(.white)
+                        }
+                    }
+                    .onTapGesture {
+                        viewerTs = nil
+                        viewerImage = nil
+                    }
+                    .contextMenu {
+                        Button {
+                            if let im = viewerImage { UIImageWriteToSavedPhotosAlbum(im, nil, nil, nil) }
+                        } label: {
+                            Label("保存到相册", systemImage: "square.and.arrow.down")
+                        }
+                    }
+                    .task(id: ts) { await loadViewer(ts) }
+                }
+            }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { model.startGroup(gid) }
+        .onDisappear {
+            audio.stop()
+            model.stopGroup()
+        }
+        .onChange(of: refreshToken) { _ in
+            Task { await model.reloadGroup(gid) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            audio.stop()
+        }
+        .alert("提交口令", isPresented: Binding(get: { editTarget != nil }, set: { if !$0 { editTarget = nil } })) {
+            TextField("口令", text: $editText)
+            Button("取消", role: .cancel) { editTarget = nil }
+            Button("确定") {
+                if let m = editTarget {
+                    let c = chatCleanCode(editText)
+                    editTarget = nil
+                    if c.count < 4 {
+                        showBanner("口令至少需要 4 位")
+                    } else {
+                        Task { await submitCode(c, m: m) }
+                    }
+                }
+            }
+        } message: {
+            Text("可修改后提交（手动提交不推送）")
+        }
+    }
+
+    // MARK: 消息行
+
+    @ViewBuilder
+    private func messageRow(idx: Int, m: [String: Any]) -> some View {
+        let text = str(m["text"])
+        let audioURL = str(m["audio"])
+        let imageURL = str(m["image"])
+        let ts = num(m["ts"])
+        let sender = str(m["sender"])
+        let prevSender: String = idx > 0 ? str(model.msgs[idx - 1]["sender"]) : ""
+        let showWho = prevSender != sender
+        VStack(alignment: .leading, spacing: 4) {
+            if showWho {
+                Text(sender + "  " + str(m["time"]))
+                    .font(.app(22))
+                    .foregroundColor(Color(hex: 0x888888))
+                    .padding(.leading, 4)
+            }
+            if !audioURL.isEmpty {
+                ChatVoiceBar(ts: ts, audio: audio)
+            } else if !imageURL.isEmpty {
+                ChatImageView(ts: ts) { img, t in
+                    viewerImage = img
+                    viewerTs = t
+                }
+            } else {
+                Text(text)
+                    .font(.app(28))
+                    .foregroundColor(cInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
+                    .frame(maxWidth: 640, alignment: .leading)
+                    .contextMenu {
+                        let code = chatCleanCode(text)
+                        Button {
+                            editText = code
+                            editTarget = m
+                        } label: {
+                            Label("提交口令", systemImage: "checkmark.circle")
+                        }
+                        if !text.isEmpty {
+                            Button {
+                                UIPasteboard.general.string = text
+                                showBanner("已复制")
+                            } label: {
+                                Label("复制", systemImage: "doc.on.doc")
+                            }
+                        }
+                    }
+            }
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func submitCode(_ code: String, m: [String: Any]) async {
+        do {
+            let r = try await model.postJSON("/auto_send", [
+                "code": code,
+                "from": str(m["convName"]),
+                "device": "经营看板手动",
+                "kind": "manual"
+            ])
+            if let dup = r["dup"] as? Bool, dup {
+                showBanner("已存在")
+            } else if let ok = r["ok"] as? Bool, ok {
+                showBanner("已提交")
+            } else {
+                let e = str(r["error"])
+                showBanner(e.isEmpty ? "提交失败" : e)
+            }
+        } catch {
+            showBanner("提交失败")
+        }
+    }
+
+    private func showBanner(_ text: String) {
+        banner = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            if banner == text { banner = nil }
+        }
+    }
+
+    private func loadViewer(_ ts: Double) async {
+        let k = ChatCache.tsKey(ts)
+        if let f = ChatCache.shared.image(key: "img_" + k) {
+            DispatchQueue.main.async { viewerImage = f }
+            return
+        }
+        if let data = await ChatNet.loadData(URL(string: ChatNet.base + "/chat_img?ts=\(ts)")!, timeout: 60),
+           let im = UIImage(data: data) {
+            ChatCache.shared.saveImage(key: "img_" + k, image: im, data: data)
+            DispatchQueue.main.async {
+                if viewerTs == ts { viewerImage = im }
+            }
+        }
+    }
+}
+
+struct BottomYKey: PreferenceKey {
+    static var defaultValue: CGFloat = .greatestFiniteMagnitude
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct OverviewView: View {
     @ObservedObject var store: Store
+    var active: Bool = true
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -29,6 +30,9 @@ struct OverviewView: View {
         }
         .background(cBg)
         .refreshable { await store.loadOverview() }
+        .onChange(of: active) { on in
+            if on { Task { await store.loadOverview() } }
+        }
     }
 
     @ViewBuilder

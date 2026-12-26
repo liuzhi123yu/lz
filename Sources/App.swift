@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 
 @main
 struct JingYingApp: App {
@@ -18,23 +17,27 @@ enum BoardTab: Int {
 struct RootView: View {
     @StateObject private var store = Store()
     @State private var tab: BoardTab = .overview
+    @State private var chatRefresh: Int = 0
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         GeometryReader { geo in
             let s = geo.size.width / 780.0
             let h = geo.size.height / s
             ZStack(alignment: .bottom) {
-                Group {
-                    switch tab {
-                    case .overview:
-                        OverviewView(store: store)
-                    case .chat:
-                        ChatView()
-                    case .redpack:
-                        RedpackView(store: store)
-                    case .pricing:
-                        PricingView(store: store)
-                    }
+                ZStack {
+                    OverviewView(store: store, active: tab == .overview)
+                        .opacity(tab == .overview ? 1 : 0)
+                        .allowsHitTesting(tab == .overview)
+                    ChatHomeView(active: tab == .chat, refreshToken: chatRefresh)
+                        .opacity(tab == .chat ? 1 : 0)
+                        .allowsHitTesting(tab == .chat)
+                    RedpackView(store: store, active: tab == .redpack)
+                        .opacity(tab == .redpack ? 1 : 0)
+                        .allowsHitTesting(tab == .redpack)
+                    PricingView(store: store, active: tab == .pricing)
+                        .opacity(tab == .pricing ? 1 : 0)
+                        .allowsHitTesting(tab == .pricing)
                 }
                 .frame(width: 780, height: h, alignment: .topLeading)
                 BoardNav(tab: $tab)
@@ -51,6 +54,16 @@ struct RootView: View {
             while !Task.isCancelled {
                 await store.loadOverview()
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        }
+        .onChange(of: phase) { p in
+            if p == .active {
+                switch tab {
+                case .overview: Task { await store.loadOverview() }
+                case .redpack: Task { await store.loadKouling() }
+                case .pricing: Task { await store.loadPrices() }
+                case .chat: chatRefresh += 1
+                }
             }
         }
     }
@@ -94,79 +107,5 @@ struct BoardNav: View {
             }
         }
         .frame(width: 624, height: 90)
-    }
-}
-
-struct ChatView: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("MESSAGES").font(.app(15.6, .heavy)).kerning(2.2).foregroundColor(cFaint)
-                Text("聊天窗口").font(.app(24.5, .bold)).foregroundColor(cInk)
-            }
-            .padding(19)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 18).fill(Color.white))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(cLine, lineWidth: 1))
-            .padding(.horizontal, 24)
-            .padding(.top, 22)
-            .padding(.bottom, 12)
-
-            ChatWebView()
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, 24)
-                .padding(.bottom, 132)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(cBg)
-    }
-}
-
-struct ChatWebView: UIViewRepresentable {
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let cfg = WKWebViewConfiguration()
-        cfg.allowsInlineMediaPlayback = true
-        let js = "document.addEventListener('DOMContentLoaded',function(){var m=document.querySelector('meta[name=viewport]');if(m)m.setAttribute('content','width=780,maximum-scale=1,user-scalable=no,viewport-fit=cover');});"
-        cfg.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
-        let web = WKWebView(frame: .zero, configuration: cfg)
-        web.uiDelegate = context.coordinator
-        web.scrollView.contentInsetAdjustmentBehavior = .never
-        web.backgroundColor = .white
-        if let url = URL(string: "http://82.157.149.93:8081/allchat") {
-            web.load(URLRequest(url: url))
-        }
-        return web
-    }
-
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-
-    final class Coordinator: NSObject, WKUIDelegate {
-        private func topVC() -> UIViewController? {
-            let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-            let window = scene?.windows.first(where: { $0.isKeyWindow }) ?? scene?.windows.first
-            var vc = window?.rootViewController
-            while let p = vc?.presentedViewController { vc = p }
-            return vc
-        }
-        func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
-            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "好", style: .default) { _ in completionHandler() })
-            topVC()?.present(alert, animated: true)
-        }
-        func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
-            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
-            topVC()?.present(alert, animated: true)
-        }
-        func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
-            let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
-            alert.addTextField { tf in tf.text = defaultText }
-            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(nil) })
-            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(alert.textFields?.first?.text) })
-            topVC()?.present(alert, animated: true)
-        }
     }
 }
