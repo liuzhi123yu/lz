@@ -421,11 +421,13 @@ struct ChatListView: View {
 
 private enum ChatLayout {
     // 群聊列表和聊天详情共用同一条底部基线，底部导航区域保持白色。
-    static let visibleRows: CGFloat = 18
+    // 预留一行给底部导航，实际视口比原来的 18 行少一行高度。
+    static let visibleRows: CGFloat = 17
     static let navReserve: CGFloat = 108
     static let minimumRowHeight: CGFloat = 64
     static func visibleHeight(for totalHeight: CGFloat) -> CGFloat {
-        max(minimumRowHeight * visibleRows, totalHeight - navReserve)
+        let originalHeight = totalHeight - navReserve
+        return max(minimumRowHeight * visibleRows, originalHeight * (17.0 / 18.0))
     }
 }
 
