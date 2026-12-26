@@ -5,6 +5,7 @@ final class Store: ObservableObject {
     @Published var overview: [String: Any]?
     @Published var kouling: [String: Any]?
     @Published var prices: [[String: Any]] = []
+    @Published var imgCodes: [[String: Any]] = []
     @Published var runMessage: String = ""
     @Published var refreshing: Bool = false
 
@@ -65,6 +66,13 @@ final class Store: ObservableObject {
         }
     }
 
+    func loadImgCodes() async {
+        do {
+            let d = try await get("/api/kouling_imgpush?t=" + String(Int(Date().timeIntervalSince1970 * 1000)))
+            imgCodes = (d["items"] as? [[String: Any]]) ?? []
+        } catch {
+        }
+    }
     func loadPrices() async {
         do {
             let d = try await get("/api/price_products")

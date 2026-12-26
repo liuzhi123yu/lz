@@ -1,4 +1,6 @@
 import SwiftUI
+import Combine
+import UIKit
 
 struct RedpackView: View {
     @ObservedObject var store: Store
@@ -8,6 +10,9 @@ struct RedpackView: View {
     @State private var busy: Bool = false
     @State private var expanded: Set<Int> = []
     @State private var devPanelHeight: CGFloat = 0
+    @State private var toastText: String? = nil
+    @State private var viewerTs: Double? = nil
+    @State private var viewerImage: UIImage? = nil
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -15,6 +20,7 @@ struct RedpackView: View {
                 composer
                 if let k = store.kouling {
                     contentGrid(k)
+                    imageCodesPanel
                     historyPanel(k)
                 } else {
                     Text("加载中…")
@@ -30,12 +36,41 @@ struct RedpackView: View {
         }
         .padding(.bottom, 112)
         .background(cBg)
-        .refreshable { await store.loadKouling() }
+        .refreshable { await store.loadKouling(); await store.loadImgCodes() }
         .task {
             if store.kouling == nil { await store.loadKouling() }
+            await store.loadImgCodes()
         }
         .onChange(of: active) { on in
-            if on { Task { await store.loadKouling() } }
+            if on { Task { await store.loadKouling(); await store.loadImgCodes() } }
+        }
+        .onReceive(Timer.publish(every: 10, on: .main, in: .common).autoconnect()) { _ in
+            if active { Task { await store.loadImgCodes() } }
+        }
+        .overlay(alignment: .bottom) {
+            if let t = toastText {
+                Text(t)
+                    .font(.app(22, .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(Color.black.opacity(0.8)))
+                    .padding(.bottom, 150)
+            }
+        }
+        .overlay {
+            if let ts = viewerTs {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    if let im = viewerImage {
+                        Image(uiImage: im).resizable().scaledToFit().padding(8)
+                    } else {
+                        ProgressView().tint(.white)
+                    }
+                }
+                .onTapGesture { viewerTs = nil; viewerImage = nil }
+                .task(id: ts) { await loadImgCodeViewer(ts) }
+            }
         }
     }
 
@@ -230,9 +265,151 @@ struct RedpackView: View {
         }
         .overlay(alignment: .bottom) { SectionRowLine() }
     }
+
+    private var imageCodesPanel: some View {
+        PanelBox {
+            VStack(alignment: .leading, spacing: 0) {
+                PanelHeading(eyebrow: "IMAGE CODES", title: "图片口令",
+                             meta: "\(store.imgCodes.count) 条")
+                    .padding(.bottom, 12)
+                if store.imgCodes.isEmpty {
+                    Text("暂无图片口令")
+                        .font(.app(19.2))
+                        .foregroundColor(cFaint)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 18)
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 8) {
+                            ForEach(Array(store.imgCodes.enumerated()), id: \.offset) { _, item in
+                                imageCodeRow(item)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 262)
+                }
+            }
+        }
+        .padding(.bottom, 12)
+    }
+
+    @ViewBuilder
+    private func imageCodeRow(_ item: [String: Any]) -> some View {
+        let ts = num(item["ts"])
+        let text = str(item["text"])
+        let pend = str(item["pending"])
+        let pending = text.isEmpty && !pend.isEmpty && pend != "0"
+        let shown = pending ? "识别中…" : (text.isEmpty ? "（无文字）" : text)
+        let timing = (item["ocr_timing"] as? [String: Any]) ?? [:]
+        let totalMs = num(timing["total"]) > 0 ? num(timing["total"]) : num(item["ocr_ms"])
+        let ms = totalMs > 0 ? totalMs : timing.values.reduce(0.0) { max($0, num($1)) }
+        let dur = ms > 0 ? (" · 识别耗时 " + (ms >= 1000 ? String(format: "%.1fs", ms / 1000) : String(format: "%.0fms", ms))) : ""
+        let err = str(item["ocr_error"])
+        HStack(spacing: 10) {
+            ImageCodeThumb(ts: ts) { img, t in
+                viewerImage = img
+                viewerTs = t
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(str(item["time"]) + dur)
+                    .font(.app(14))
+                    .foregroundColor(cMuted)
+                    .lineLimit(1)
+                Text(shown)
+                    .font(.app(17, .semibold))
+                    .foregroundColor(cInk)
+                    .lineLimit(1)
+                if !err.isEmpty {
+                    Text(err).font(.app(13)).foregroundColor(cRed).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 6)
+            if !text.isEmpty && !pending {
+                Button {
+                    UIPasteboard.general.string = text
+                    showToast("已复制")
+                } label: {
+                    Text("复制")
+                        .font(.app(14, .semibold))
+                        .foregroundColor(cInk)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color(hex: 0xEEF1F5)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(8)
+        .frame(height: 82)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).stroke(cLine, lineWidth: 1))
+    }
+
+    private func showToast(_ text: String) {
+        toastText = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            if toastText == text { toastText = nil }
+        }
+    }
+
+    private func loadImgCodeViewer(_ ts: Double) async {
+        let k = ChatCache.tsKey(ts)
+        if let f = ChatCache.shared.image(key: "icode_f_" + k) {
+            DispatchQueue.main.async { if viewerTs == ts { viewerImage = f } }
+            return
+        }
+        let u = "http://82.157.149.93/liuzhi/api/kouling_img?ts=" + String(format: "%.3f", ts)
+        if let data = await ChatNet.loadData(URL(string: u)!) {
+            if let im = UIImage(data: data) {
+                ChatCache.shared.saveImage(key: "icode_f_" + k, image: im, data: data)
+                DispatchQueue.main.async { if viewerTs == ts { viewerImage = im } }
+            }
+        }
+    }
 }
 
+struct ImageCodeThumb: View {
+    let ts: Double
+    let onTap: (UIImage?, Double) -> Void
+    @State private var thumb: UIImage?
+    @State private var full: UIImage?
+
+    var body: some View {
+        Group {
+            if let im = full ?? thumb {
+                Image(uiImage: im).resizable().scaledToFill()
+            } else {
+                Rectangle().fill(Color(hex: 0xF2F4F7))
+            }
+        }
+        .frame(width: 64, height: 64)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .onTapGesture { onTap(full ?? thumb, ts) }
+        .task(id: ts) { await load() }
+    }
+
+    private func load() async {
+        let k = ChatCache.tsKey(ts)
+        if let t = ChatCache.shared.image(key: "icode_t_" + k) { thumb = t }
+        if let f = ChatCache.shared.image(key: "icode_f_" + k) { full = f; return }
+        let base = "http://82.157.149.93/liuzhi/api/kouling_img?ts=" + String(format: "%.3f", ts)
+        if thumb == nil, let data = await ChatNet.loadData(URL(string: base + "&thumb=1")!) {
+            if let im = UIImage(data: data) {
+                ChatCache.shared.saveImage(key: "icode_t_" + k, image: im, data: data)
+                thumb = im
+            }
+        }
+        if let data = await ChatNet.loadData(URL(string: base)!) {
+            if let im = UIImage(data: data) {
+                ChatCache.shared.saveImage(key: "icode_f_" + k, image: im, data: data)
+                full = im
+            }
+        }
+    }
+}
 struct DeviceGridView: View {
+
     let devices: [[String: Any]]
 
     private var items: [[String: Any]] {
