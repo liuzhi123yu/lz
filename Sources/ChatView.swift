@@ -78,7 +78,6 @@ final class ChatModel: ObservableObject {
     private let base = ChatNet.base
     private var since: Double = 0
     private var msgTask: Task<Void, Never>? = nil
-    private var pruneTask: Task<Void, Never>? = nil
     private var hidden: [String: Double] = [:]
 
     init() {
@@ -179,18 +178,11 @@ final class ChatModel: ObservableObject {
                 try? await Task.sleep(nanoseconds: 300_000_000)
             }
         }
-        pruneTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
-                if Task.isCancelled { break }
-                self?.prune()
-            }
-        }
+
     }
 
     func stopGroup() {
         msgTask?.cancel(); msgTask = nil
-        pruneTask?.cancel(); pruneTask = nil
     }
 
     func reloadGroup(_ gid: String) async {
@@ -230,7 +222,6 @@ final class ChatModel: ObservableObject {
         var arr = Array(map.values)
         arr.sort { num($0["ts"]) < num($1["ts"]) }
         msgs = arr
-        prune()
     }
 
     private func keyOf(_ m: [String: Any]) -> String {
@@ -239,7 +230,7 @@ final class ChatModel: ObservableObject {
         return ChatCache.tsKey(num(m["ts"]))
     }
 
-    private func prune() {
+    func prune() {
         let cut = Date().timeIntervalSince1970 - ChatModel.window
         var removed: [[String: Any]] = []
         var kept: [[String: Any]] = []
@@ -314,6 +305,7 @@ struct ChatListView: View {
             .scrollContentBackground(.hidden)
             .refreshable { await model.fetchConvs() }
 
+
             if model.convs.isEmpty {
                 if model.loadingConvs {
                     ProgressView()
@@ -324,8 +316,8 @@ struct ChatListView: View {
                 }
             }
         }
-        .padding(.top, 8)
-        .padding(.bottom, 118)
+        .padding(.top, 22)
+        .padding(.bottom, 112)
         .background(Color(hex: 0xF2F2F5).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
     }
@@ -456,14 +448,20 @@ func chatCleanCode(_ text: String) -> String {
 }
 
 
+
+func chatVoiceText(_ raw: String) -> String {
+    let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if t.isEmpty || t == "[语音]" || t == "语音" { return "" }
+    return t
+}
 func chatTimeText(_ raw: String) -> String {
     if raw.count >= 14 {
         let datePart = String(raw.prefix(5))
-        let hm = String(raw.dropFirst(raw.count - 8).prefix(5))
+        let hms = String(raw.suffix(8))
         let f = DateFormatter()
         f.dateFormat = "MM-dd"
         let today = f.string(from: Date())
-        return datePart == today ? hm : datePart + " " + hm
+        return datePart == today ? hms : datePart + " " + hms
     }
     return raw
 }
@@ -585,6 +583,14 @@ struct ChatDetailView: View {
     @State private var zoom: CGFloat = 1.0
     @State private var baseZoom: CGFloat = 1.0
 
+    private var titleName: String {
+        if !name.isEmpty && name != gid { return name }
+        if let first = model.msgs.first {
+            let cn = str(first["convName"])
+            if !cn.isEmpty { return cn }
+        }
+        return name.isEmpty ? gid : name
+    }
     private var rowItems: [MsgRow] {
         var out: [MsgRow] = []
         for (i, m) in model.msgs.enumerated() {
@@ -691,8 +697,9 @@ struct ChatDetailView: View {
                 }
             }
         }
-        .navigationTitle(name)
+        .navigationTitle(titleName)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .onAppear { if active { model.startGroup(gid) } }
         .onDisappear {
             audio.stop()
@@ -708,6 +715,12 @@ struct ChatDetailView: View {
         }
         .onChange(of: refreshToken) { _ in
             Task { await model.reloadGroup(gid) }
+        }
+        .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { _ in
+            if active && atBottom { model.prune() }
+        }
+        .onChange(of: atBottom) { on in
+            if on && active { model.prune() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             audio.stop()
@@ -750,7 +763,20 @@ struct ChatDetailView: View {
                     .padding(.leading, 4)
             }
             if !audioURL.isEmpty {
-                ChatVoiceBar(ts: ts, audio: audio)
+                VStack(alignment: .leading, spacing: 4) {
+                    ChatVoiceBar(ts: ts, audio: audio)
+                    let vt = chatVoiceText(text)
+                    if !vt.isEmpty {
+                        Text(vt)
+                            .font(.app(26))
+                            .foregroundColor(cInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 10)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
+                            .frame(maxWidth: 640, alignment: .leading)
+                    }
+                }
             } else if !imageURL.isEmpty {
                 ChatImageView(ts: ts) { img, t in
                     zoom = 1.0

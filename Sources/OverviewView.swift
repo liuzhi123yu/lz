@@ -157,89 +157,135 @@ struct MetricCard: View {
 
 struct TrendChartView: View {
     let rows: [[String: Any]]
+    @State private var sel: Int? = nil
 
     var body: some View {
-        Canvas { ctx, size in
-            guard !rows.isEmpty else { return }
-            let W: CGFloat = 600
-            let H: CGFloat = 200
-            let padL: CGFloat = 66
-            let padR: CGFloat = 16
-            let padT: CGFloat = 16
-            let padB: CGFloat = 30
-            let scale = min(size.width / W, size.height / H)
-            let ox = (size.width - W * scale) / 2
-            let oy = (size.height - H * scale) / 2
+        GeometryReader { geo in
+            Canvas { ctx, size in
+                guard !rows.isEmpty else { return }
+                let W: CGFloat = 600
+                let H: CGFloat = 200
+                let padL: CGFloat = 66
+                let padR: CGFloat = 16
+                let padT: CGFloat = 16
+                let padB: CGFloat = 30
+                let scale = min(size.width / W, size.height / H)
+                let ox = (size.width - W * scale) / 2
+                let oy = (size.height - H * scale) / 2
 
-            let vals: [Double] = rows.map { num($0["profit"]) }
-            let vmin = min(0.0, vals.min() ?? 0)
-            let vmax = max(0.0, vals.max() ?? 0)
-            let span = (vmax - vmin) > 0 ? (vmax - vmin) : 1.0
+                let vals: [Double] = rows.map { num($0["profit"]) }
+                let vmin = min(0.0, vals.min() ?? 0)
+                let vmax = max(0.0, vals.max() ?? 0)
+                let span = (vmax - vmin) > 0 ? (vmax - vmin) : 1.0
 
-            func px(_ i: Int) -> CGFloat {
-                if rows.count <= 1 { return (padL + W - padR) / 2 }
-                return padL + CGFloat(i) * (W - padL - padR) / CGFloat(rows.count - 1)
-            }
-            func py(_ v: Double) -> CGFloat {
-                return padT + CGFloat((vmax - v) / span) * (H - padT - padB)
-            }
+                func px(_ i: Int) -> CGFloat {
+                    if rows.count <= 1 { return (padL + W - padR) / 2 }
+                    return padL + CGFloat(i) * (W - padL - padR) / CGFloat(rows.count - 1)
+                }
+                func py(_ v: Double) -> CGFloat {
+                    return padT + CGFloat((vmax - v) / span) * (H - padT - padB)
+                }
 
-            ctx.translateBy(x: ox, y: oy)
-            ctx.scaleBy(x: scale, y: scale)
+                ctx.translateBy(x: ox, y: oy)
+                ctx.scaleBy(x: scale, y: scale)
 
-            // grid + y labels
-            for k in 0...3 {
-                let v = vmin + (vmax - vmin) * Double(k) / 3.0
-                let y = py(v)
-                var p = Path()
-                p.move(to: CGPoint(x: padL, y: y))
-                p.addLine(to: CGPoint(x: W - padR, y: y))
-                ctx.stroke(p, with: .color(cLine), style: StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
-                ctx.draw(Text(money(v)).font(.system(size: 13)).foregroundColor(cMuted),
-                         at: CGPoint(x: padL - 8, y: y), anchor: .trailing)
-            }
+                // grid + y labels
+                for k in 0...3 {
+                    let v = vmin + (vmax - vmin) * Double(k) / 3.0
+                    let y = py(v)
+                    var p = Path()
+                    p.move(to: CGPoint(x: padL, y: y))
+                    p.addLine(to: CGPoint(x: W - padR, y: y))
+                    ctx.stroke(p, with: .color(cLine), style: StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
+                    ctx.draw(Text(money(v)).font(.system(size: 13)).foregroundColor(cMuted),
+                             at: CGPoint(x: padL - 8, y: y), anchor: .trailing)
+                }
 
-            // average line
-            if !vals.isEmpty {
-                let avg = vals.reduce(0, +) / Double(vals.count)
-                let ay = py(avg)
-                var ap = Path()
-                ap.move(to: CGPoint(x: padL, y: ay))
-                ap.addLine(to: CGPoint(x: W - padR, y: ay))
-                ctx.stroke(ap, with: .color(cOrange), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                ctx.draw(Text("平均 " + money(avg)).font(.system(size: 13, weight: .semibold)).foregroundColor(cOrange),
-                         at: CGPoint(x: W - padR, y: ay - 5), anchor: .bottomTrailing)
-            }
+                // average line
+                if !vals.isEmpty {
+                    let avg = vals.reduce(0, +) / Double(vals.count)
+                    let ay = py(avg)
+                    var ap = Path()
+                    ap.move(to: CGPoint(x: padL, y: ay))
+                    ap.addLine(to: CGPoint(x: W - padR, y: ay))
+                    ctx.stroke(ap, with: .color(cOrange), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    ctx.draw(Text("平均 " + money(avg)).font(.system(size: 13, weight: .semibold)).foregroundColor(cOrange),
+                             at: CGPoint(x: W - padR, y: ay - 5), anchor: .bottomTrailing)
+                }
 
-            // curve
-            if vals.count > 1 {
-                var line = Path()
+                // curve
+                if vals.count > 1 {
+                    var line = Path()
+                    for i in vals.indices {
+                        let pt = CGPoint(x: px(i), y: py(vals[i]))
+                        if i == 0 { line.move(to: pt) } else { line.addLine(to: pt) }
+                    }
+                    ctx.stroke(line, with: .color(cBlue),
+                               style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                }
+
+                // dots
                 for i in vals.indices {
-                    let pt = CGPoint(x: px(i), y: py(vals[i]))
-                    if i == 0 { line.move(to: pt) } else { line.addLine(to: pt) }
+                    let c = CGPoint(x: px(i), y: py(vals[i]))
+                    let r: CGFloat = 3.4
+                    let circle = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+                    ctx.fill(circle, with: .color(.white))
+                    ctx.stroke(circle, with: .color(cBlue), lineWidth: 2.5)
                 }
-                ctx.stroke(line, with: .color(cBlue),
-                           style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-            }
 
-            // dots
-            for i in vals.indices {
-                let c = CGPoint(x: px(i), y: py(vals[i]))
-                let r: CGFloat = 3.4
-                let circle = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
-                ctx.fill(circle, with: .color(.white))
-                ctx.stroke(circle, with: .color(cBlue), lineWidth: 2.5)
-            }
+                // selection mark
+                if let s = sel, s >= 0, s < rows.count {
+                    let x = px(s)
+                    let y = py(vals[s])
+                    var line = Path()
+                    line.move(to: CGPoint(x: x, y: padT))
+                    line.addLine(to: CGPoint(x: x, y: H - padB))
+                    ctx.stroke(line, with: .color(cBlue.opacity(0.45)),
+                               style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                    let r: CGFloat = 6.5
+                    let ring = Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+                    ctx.fill(ring, with: .color(cBlue))
+                    ctx.stroke(ring, with: .color(.white), lineWidth: 2)
+                    let row = rows[s]
+                    let d = str(row["date"])
+                    let ds = d.count >= 10 ? String(d.suffix(5)) : d
+                    let lx = min(max(x, padL + 60), W - padR - 60)
+                    let ly = max(y - 14, padT + 14)
+                    ctx.draw(Text(ds + "  " + money(num(row["profit"])))
+                                .font(.system(size: 14, weight: .semibold)).foregroundColor(cInk),
+                             at: CGPoint(x: lx, y: ly), anchor: .center)
+                }
 
-            // x labels
-            for i in rows.indices {
-                if i == 0 || i == rows.count - 1 || i % 5 == 0 {
-                    let d = str(rows[i]["date"])
-                    let label = d.count >= 10 ? String(d.suffix(2)) + "日" : d
-                    ctx.draw(Text(label).font(.system(size: 13)).foregroundColor(cMuted),
-                             at: CGPoint(x: px(i), y: H - 8), anchor: .center)
+                // x labels
+                for i in rows.indices {
+                    if i == 0 || i == rows.count - 1 || i % 5 == 0 {
+                        let d = str(rows[i]["date"])
+                        let label = d.count >= 10 ? String(d.suffix(2)) + "日" : d
+                        ctx.draw(Text(label).font(.system(size: 13)).foregroundColor(cMuted),
+                                 at: CGPoint(x: px(i), y: H - 8), anchor: .center)
+                    }
                 }
             }
+            .contentShape(Rectangle())
+            .gesture(
+                SpatialTapGesture()
+                    .onEnded { value in
+                        guard !rows.isEmpty else { return }
+                        let size = geo.size
+                        let W: CGFloat = 600
+                        let H: CGFloat = 200
+                        let padL: CGFloat = 66
+                        let padR: CGFloat = 16
+                        let scale = min(size.width / W, size.height / H)
+                        let ox = (size.width - W * scale) / 2
+                        let bx = (value.location.x - ox) / max(scale, 0.001)
+                        let n = rows.count
+                        let step: CGFloat = n > 1 ? (W - padL - padR) / CGFloat(n - 1) : 1
+                        var idx = n > 1 ? Int(round((bx - padL) / step)) : 0
+                        idx = max(0, min(n - 1, idx))
+                        sel = idx
+                    }
+            )
         }
     }
 }

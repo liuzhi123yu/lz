@@ -65,6 +65,12 @@ struct RedpackView: View {
                         .frame(height: 42)
                         .background(RoundedRectangle(cornerRadius: 11).fill(cSurface2))
                         .overlay(RoundedRectangle(cornerRadius: 11).stroke(cLine, lineWidth: 1))
+                        .onChange(of: input) { v in
+                            let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if t.count == 8 && t.allSatisfy({ $0.isNumber }) && !busy {
+                                send()
+                            }
+                        }
                     Button {
                         send()
                     } label: {
