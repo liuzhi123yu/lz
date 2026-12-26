@@ -52,12 +52,17 @@ struct RedpackView: View {
                     TextField("输入口令", text: $input)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
+                        .submitLabel(.send)
+                        .onSubmit { send() }
                         .font(.app(24.5))
                         .foregroundColor(cInk)
-                        .padding(.horizontal, 13)
-                        .frame(height: 42)
-                        .background(RoundedRectangle(cornerRadius: 11).fill(cSurface2))
-                        .overlay(RoundedRectangle(cornerRadius: 11).stroke(cLine, lineWidth: 1))
+                        .padding(.horizontal, 14)
+                        .frame(height: 46)
+                        .background(RoundedRectangle(cornerRadius: 13).fill(Color(hex: 0xF2F2F7)))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13)
+                                .stroke(input.isEmpty ? Color.clear : Color(hex: 0x0A84FF).opacity(0.55), lineWidth: 1.5)
+                        )
                     Button {
                         send()
                     } label: {
