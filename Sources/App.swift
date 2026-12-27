@@ -80,7 +80,9 @@ struct RootView: View {
         .background(cBg.ignoresSafeArea())
         .task {
             while !Task.isCancelled {
-                await store.loadOverview()
+                if tab == .overview {
+                    await store.loadOverview()
+                }
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
             }
         }

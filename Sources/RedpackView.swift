@@ -8,7 +8,7 @@ struct RedpackView: View {
     @State private var input: String = ""
     @State private var message: String = ""
     @State private var busy: Bool = false
-    @State private var expanded: Set<Int> = []
+    @State private var expanded: Set<String> = []
     @State private var devPanelHeight: CGFloat = 0
     @State private var viewerTs: Double? = nil
     @State private var viewerImage: UIImage? = nil
@@ -37,6 +37,7 @@ struct RedpackView: View {
         .background(cBg)
         .refreshable { await store.loadKouling(); await store.loadImgCodes() }
         .task {
+            guard active else { return }
             if store.kouling == nil { await store.loadKouling() }
             await store.loadImgCodes()
         }
@@ -199,7 +200,7 @@ struct RedpackView: View {
                 } else {
                     VStack(spacing: 0) {
                         ForEach(Array(history.enumerated()), id: \.offset) { idx, item in
-                            historyRow(idx: idx, item: item)
+                            historyRow(id: historyID(item, fallback: idx), item: item)
                         }
                     }
                 }
@@ -207,12 +208,20 @@ struct RedpackView: View {
         }
     }
 
+    private func historyID(_ item: [String: Any], fallback: Int) -> String {
+        let code = str(item["code"])
+        let time = str(item["time"])
+        let amount = str(item["amount"])
+        let base = [code, time, amount].joined(separator: "|")
+        return base == "||" ? "history-\(fallback)" : base
+    }
+
     @ViewBuilder
-    private func historyRow(idx: Int, item: [String: Any]) -> some View {
+    private func historyRow(id: String, item: [String: Any]) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Button {
-                    if expanded.contains(idx) { expanded.remove(idx) } else { expanded.insert(idx) }
+                    if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
                 } label: {
                     HStack(spacing: 12) {
                         Text(str(item["code"]))
@@ -250,7 +259,7 @@ struct RedpackView: View {
             }
             .padding(.vertical, 14)
 
-            if expanded.contains(idx) {
+            if expanded.contains(id) {
                 let devs = (item["devices"] as? [[String: Any]]) ?? []
                 VStack(spacing: 0) {
                     if devs.isEmpty {
@@ -395,12 +404,6 @@ struct ImageCodeThumb: View {
             if let im = UIImage(data: data) {
                 ChatCache.shared.saveImage(key: "icode_t_" + k, image: im, data: data)
                 thumb = im
-            }
-        }
-        if let data = await ChatNet.loadData(URL(string: base)!) {
-            if let im = UIImage(data: data) {
-                ChatCache.shared.saveImage(key: "icode_f_" + k, image: im, data: data)
-                full = im
             }
         }
     }

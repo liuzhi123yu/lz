@@ -12,7 +12,9 @@ enum ChatNet {
         req.timeoutInterval = timeout
         req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         do {
-            let (d, _) = try await URLSession.shared.data(for: req)
+            let (d, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode) else { return nil }
             return d
         } catch { return nil }
     }
@@ -110,6 +112,7 @@ final class ChatModel: ObservableObject {
     private var msgTask: Task<Void, Never>? = nil
     private var hidden: [String: Double] = [:]
     private var currentGid: String = ""
+    private var conversationRequest = 0
 
     init() {
         if let raw = UserDefaults.standard.dictionary(forKey: "chat_hidden") {
@@ -148,10 +151,13 @@ final class ChatModel: ObservableObject {
     // MARK: 群列表
 
     func fetchConvs() async {
+        conversationRequest += 1
+        let request = conversationRequest
         if convs.isEmpty { loadingConvs = true }
         defer { loadingConvs = false }
         do {
             let d = try await getJSON("/all_conversations")
+            guard request == conversationRequest else { return }
             let items = (d["items"] as? [[String: Any]]) ?? []
             var list: [[String: Any]] = []
             for c in items {
@@ -175,7 +181,7 @@ final class ChatModel: ObservableObject {
             convs = activeList + idleList
             convError = ""
         } catch {
-            if convs.isEmpty { convError = "群列表加载失败，下拉重试" }
+            if request == conversationRequest, convs.isEmpty { convError = "群列表加载失败，下拉重试" }
         }
     }
 
@@ -226,6 +232,7 @@ final class ChatModel: ObservableObject {
     func reloadGroup(_ gid: String) async {
         do {
             let d = try await getJSON("/all_messages?gid=" + enc(gid))
+            guard !Task.isCancelled, currentGid == gid else { return }
             let its = (d["items"] as? [[String: Any]]) ?? []
             msgs = []
             since = 0
@@ -240,6 +247,7 @@ final class ChatModel: ObservableObject {
     private func pollOnce(_ gid: String) async {
         do {
             let d = try await getJSON("/all_messages?gid=" + enc(gid) + "&wait=20&since=" + String(format: "%.3f", since), timeout: 35)
+            guard !Task.isCancelled, currentGid == gid else { return }
             let its = (d["items"] as? [[String: Any]]) ?? []
             if !its.isEmpty { merge(its) }
         } catch { }
@@ -374,9 +382,9 @@ struct ChatListView: View {
                     if model.loadingConvs {
                         ProgressView()
                     } else if !model.convError.isEmpty {
-                        Text(model.convError).font(.app(22)).foregroundColor(cFaint)
+                        Text(model.convError).font(.app(17.5)).foregroundColor(cFaint)
                     } else {
-                        Text("暂无群聊").font(.app(22)).foregroundColor(cFaint)
+                        Text("暂无群聊").font(.app(17.5)).foregroundColor(cFaint)
                     }
                 }
             }
@@ -408,15 +416,15 @@ struct ChatListView: View {
         let sub = isOld ? "十分钟内无消息" : str(c["lastText"])
         let pinned = (c["pinned"] as? Bool) ?? false
         let display = name.isEmpty ? gid : name
-        return HStack(spacing: 16) {
-            ChatAvatar(name: display, size: 72)
-            VStack(alignment: .leading, spacing: 4) {
+        return HStack(spacing: 18) {
+            ChatAvatar(name: display, size: 80)
+            VStack(alignment: .leading, spacing: 5) {
                 Text(display)
-                    .font(.app(16, .semibold))
+                    .font(.app(19.2, .semibold))
                     .foregroundColor(cInk)
                     .lineLimit(1)
                 Text(sub)
-                    .font(.app(13))
+                    .font(.app(17.5))
                     .foregroundColor(Color(hex: 0x888888))
                     .lineLimit(1)
             }
@@ -425,20 +433,20 @@ struct ChatListView: View {
             .onTapGesture { onOpen(gid) }
             VStack(alignment: .trailing, spacing: 8) {
                 Text(convTimeText(ts))
-                    .font(.app(12))
+                    .font(.app(15.6))
                     .foregroundColor(Color(hex: 0xB3B6BC))
                 Button {
                     Task { await model.togglePin(gid: gid, pinned: pinned) }
                 } label: {
                     Text(pinned ? "★" : "☆")
-                        .font(.app(14))
+                        .font(.app(19.2))
                         .foregroundColor(pinned ? Color(hex: 0xF59E0B) : Color(hex: 0x9AA5B1))
                         .frame(width: 56, height: 44)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.vertical, 18)
+        .padding(.vertical, 22)
     }
 }
 
@@ -571,7 +579,7 @@ struct ChatImageView: View {
                 Image(uiImage: im)
                     .resizable()
                     .scaledToFit()
-                    .frame(maxWidth: 360, maxHeight: 220, alignment: .leading)
+                    .frame(maxWidth: 414, maxHeight: 230, alignment: .leading)
             } else {
                 RoundedRectangle(cornerRadius: 16)
                     .fill(Color(hex: 0xE5E6EA))
@@ -601,11 +609,6 @@ struct ChatImageView: View {
                 thumb = im
             }
         }
-        if let data = await ChatNet.loadData(URL(string: ChatNet.base + "/chat_img?ts=\(ts)")!, timeout: 60),
-           let im = UIImage(data: data) {
-            ChatCache.shared.saveImage(key: "img_" + cacheKey, image: im, data: data)
-            full = im
-        }
     }
 }
 
@@ -616,7 +619,7 @@ struct ChatAvatar: View {
     let size: CGFloat
     var body: some View {
         Text(chatAvatarChar(name))
-            .font(.app(size * 0.28, .bold))
+            .font(.app(size * 0.30, .bold))
             .foregroundColor(.white)
             .frame(width: size, height: size)
             .background(Circle().fill(chatAvatarColor(name)))
@@ -661,16 +664,16 @@ struct ChatVoiceBar: View {
                     ProgressView().scaleEffect(0.8)
                 } else {
                     Image(systemName: isCurrent && audio.playing ? "pause.fill" : "speaker.wave.2.fill")
-                        .font(.app(13))
+                        .font(.app(19.2))
                         .foregroundColor(Color(hex: 0x39705B))
                 }
                 Text(label)
-                    .font(.app(14, .semibold))
+                    .font(.app(19.2, .semibold))
                     .foregroundColor(Color(hex: 0x39705B))
             }
-            .padding(.vertical, 8)
-            .padding(.horizontal, 12)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white))
+            .padding(.vertical, 11)
+            .padding(.horizontal, 16)
+            .background(RoundedRectangle(cornerRadius: 18).fill(Color.white))
         }
         .buttonStyle(.plain)
     }
@@ -726,10 +729,10 @@ struct ChatDetailView: View {
                                 if model.loadingMsgs {
                                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                                 } else if !model.errorText.isEmpty {
-                                    Text(model.errorText).font(.app(22)).foregroundColor(cFaint)
+                                    Text(model.errorText).font(.app(17.5)).foregroundColor(cFaint)
                                         .frame(maxWidth: .infinity).padding(.top, 40)
                                 } else {
-                                    Text("十分钟内无消息").font(.app(22)).foregroundColor(cFaint)
+                                    Text("十分钟内无消息").font(.app(17.5)).foregroundColor(cFaint)
                                         .frame(maxWidth: .infinity).padding(.top, 40)
                                 }
                             }
@@ -883,19 +886,19 @@ struct ChatDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             if showWho {
                 Text(sender + "  " + chatTimeText(str(m["time"])))
-                    .font(.app(12))
+                    .font(.app(17.5))
                     .foregroundColor(Color(hex: 0x8A8F98))
-                    .padding(.leading, 80)
+                    .padding(.leading, 92)
             }
-            HStack(alignment: .top, spacing: 10) {
-                ChatAvatar(name: sender, size: 64)
+            HStack(alignment: .top, spacing: 13) {
+                ChatAvatar(name: sender, size: 74)
                 if !audioURL.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         ChatVoiceBar(cacheKey: mediaKey, ts: ts, audio: audio)
                         let vt = chatVoiceText(text)
                         if !vt.isEmpty {
                             Text(vt)
-                                .font(.app(14))
+                                .font(.app(19.2))
                                 .foregroundColor(cInk)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.vertical, 12)
@@ -929,7 +932,7 @@ struct ChatDetailView: View {
                     }
                 } else {
                     Text(text)
-                        .font(.app(15))
+                        .font(.app(19.2))
                         .foregroundColor(cInk)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, 12)
@@ -938,8 +941,8 @@ struct ChatDetailView: View {
                         .overlay(alignment: .leading) {
                             BubbleTail()
                                 .fill(Color.white)
-                                .frame(width: 7, height: 12)
-                                .offset(x: -6, y: 14)
+                                .frame(width: 7, height: 13)
+                                .offset(x: -6, y: 15)
                         }
                         .frame(maxWidth: 520, alignment: .leading)
                         .contextMenu {

@@ -26,7 +26,9 @@ struct PricingView: View {
         .padding(.bottom, 112)
         .background(cBg)
         .refreshable { await store.loadPrices() }
-        .task { await store.loadPrices() }
+        .task {
+            if active { await store.loadPrices() }
+        }
         .onChange(of: active) { on in
             if on { Task { await store.loadPrices() } }
         }

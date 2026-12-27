@@ -27,9 +27,11 @@ final class Store: ObservableObject {
         var req = URLRequest(url: url)
         req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         req.timeoutInterval = 25
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, resp) = try await URLSession.shared.data(for: req)
-        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
-            throw makeError("HTTP \(http.statusCode)")
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            throw makeError("HTTP \(status)")
         }
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw makeError("接口返回异常")
@@ -44,11 +46,13 @@ final class Store: ObservableObject {
         req.timeoutInterval = 30
         req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await URLSession.shared.data(for: req)
-        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
-            throw makeError("HTTP \(http.statusCode)")
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            throw makeError("HTTP \(status)")
         }
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw makeError("接口返回异常")
@@ -78,6 +82,7 @@ final class Store: ObservableObject {
             let d = try await get("/api/kouling_imgpush?t=" + String(Int(Date().timeIntervalSince1970 * 1000)))
             imgCodes = (d["items"] as? [[String: Any]]) ?? []
         } catch {
+            // 图片记录是轮询数据，保留上一次成功结果，避免短暂网络波动清空界面。
         }
     }
     func loadPrices() async {
@@ -115,10 +120,18 @@ final class Store: ObservableObject {
                 runMessage = (r["reason"] as? String) ?? "已有任务运行中"
                 return false
             }
+            var finished = false
             for _ in 0..<45 {
                 try await Task.sleep(nanoseconds: 1_200_000_000)
                 let st = try await get("/api/run_status")
-                if let running = st["running"] as? Bool, !running { break }
+                if let running = st["running"] as? Bool, !running {
+                    finished = true
+                    break
+                }
+            }
+            guard finished else {
+                runMessage = "刷新超时，后台任务仍在运行"
+                return false
             }
             try await loadOverviewIfPossible()
             runMessage = "数据已更新"
