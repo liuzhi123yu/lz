@@ -19,12 +19,6 @@ struct PricingView: View {
                 hero
                     .padding(.bottom, 12)
                 rules
-                if !store.runMessage.isEmpty {
-                    Text(store.runMessage)
-                        .font(.app(19.2))
-                        .foregroundColor(cMuted)
-                        .padding(.top, 10)
-                }
             }
             .padding(.horizontal, 24)
             .padding(.top, 22)
@@ -103,9 +97,9 @@ struct PricingView: View {
             do {
                 try await store.togglePrice(name: name, kind: "auto", enabled: !isAuto)
                 await store.loadPrices()
-                toastText = "商品策略已更新"
+                toastText = "修改成功"
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                    if toastText == "商品策略已更新" { toastText = nil }
+                    if toastText == "修改成功" { toastText = nil }
                 }
             } catch {
                 store.runMessage = error.localizedDescription

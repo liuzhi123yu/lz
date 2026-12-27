@@ -874,6 +874,21 @@ struct ChatDetailView: View {
                             .padding(.horizontal, 10)
                             .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
                             .frame(maxWidth: 640, alignment: .leading)
+                            .contextMenu {
+                                let code = chatCleanCode(vt)
+                                Button {
+                                    editText = code
+                                    editTarget = m
+                                } label: {
+                                    Label("提交口令", systemImage: "checkmark.circle")
+                                }
+                                Button {
+                                    UIPasteboard.general.string = vt
+                                    showBanner("已复制")
+                                } label: {
+                                    Label("复制", systemImage: "doc.on.doc")
+                                }
+                            }
                     }
                 }
             } else if !imageURL.isEmpty {

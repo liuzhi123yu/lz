@@ -316,8 +316,13 @@ struct RedpackView: View {
         let shown = pending ? "识别中…" : (text.isEmpty ? "（无文字）" : text)
         let timing = (item["ocr_timing"] as? [String: Any]) ?? [:]
         let totalMs = num(timing["total"]) > 0 ? num(timing["total"]) : num(item["ocr_ms"])
-        let ms = totalMs > 0 ? totalMs : timing.values.reduce(0.0) { max($0, num($1)) }
-        let dur = ms > 0 ? (" · 识别耗时 " + (ms >= 1000 ? String(format: "%.1fs", ms / 1000) : String(format: "%.0fms", ms))) : ""
+        let cands = ["paddle", "qwen", "tencent"].filter { num(timing[$0]) > 0 }
+        let fastKey = cands.min(by: { num(timing[$0]) < num(timing[$1]) }) ?? ""
+        let fastMs = num(timing[fastKey])
+        let ms = fastMs > 0 ? fastMs : (totalMs > 0 ? totalMs : timing.values.reduce(0.0) { max($0, num($1)) })
+        let srcRaw = str(item["ocr_src"])
+        let modelName = fastKey.isEmpty ? srcRaw : fastKey
+        let dur = ms > 0 ? (" · 识别耗时 " + (ms >= 1000 ? String(format: "%.1fs", ms / 1000) : String(format: "%.0fms", ms)) + (modelName.isEmpty ? "" : "（" + modelName + "）")) : ""
         let err = str(item["ocr_error"])
         HStack(spacing: 10) {
             ImageCodeThumb(ts: ts) { img, t in
