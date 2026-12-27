@@ -71,3 +71,36 @@ func todayHeaderText() -> String {
     f.dateFormat = "M月d日 EEEE"
     return f.string(from: Date()).replacingOccurrences(of: "星期", with: "周")
 }
+
+
+// 口令规则：只允许汉字+阿拉伯数字；纯数字至少 8 位，含文字至少 6 位，最多 30 位
+func koulingNormalize(_ text: String) -> String {
+    var s = text
+    s = s.replacingOccurrences(of: "红包", with: "")
+    s = s.replacingOccurrences(of: "口令", with: "")
+    var out = ""
+    for ch in s {
+        var keep = true
+        for sc in ch.unicodeScalars {
+            let v = sc.value
+            let isHan = (v >= 0x4E00 && v <= 0x9FFF) || (v >= 0x3400 && v <= 0x4DBF)
+            let isNum = (v >= 0x30 && v <= 0x39)
+            if !(isHan || isNum) { keep = false; break }
+        }
+        if keep { out.append(ch) }
+    }
+    return out
+}
+
+func koulingValidate(_ raw: String) -> String? {
+    let code = koulingNormalize(raw)
+    if code.isEmpty { return "口令为空" }
+    if code.count > 30 { return "口令太长" }
+    let isDigits = code.allSatisfy { $0 >= "0" && $0 <= "9" }
+    if isDigits {
+        if code.count < 8 { return "纯数字口令至少 8 位" }
+    } else {
+        if code.count < 6 { return "口令至少 6 位" }
+    }
+    return nil
+}

@@ -46,6 +46,9 @@ struct RedpackView: View {
         .onReceive(Timer.publish(every: 10, on: .main, in: .common).autoconnect()) { _ in
             if active { Task { await store.loadImgCodes() } }
         }
+        .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in
+            if active { Task { await store.loadKouling() } }
+        }
 
         .overlay {
             if let ts = viewerTs {
@@ -129,9 +132,9 @@ struct RedpackView: View {
     }
 
     private func send() {
-        let code = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if code.count < 4 {
-            message = "口令至少需要 4 位"
+        let code = koulingNormalize(input)
+        if let err = koulingValidate(code) {
+            message = err
             return
         }
         busy = true
@@ -303,15 +306,7 @@ struct RedpackView: View {
         let pend = str(item["pending"])
         let pending = text.isEmpty && !pend.isEmpty && pend != "0"
         let shown = pending ? "识别中…" : (text.isEmpty ? "（无文字）" : text)
-        let timing = (item["ocr_timing"] as? [String: Any]) ?? [:]
-        let totalMs = num(timing["total"]) > 0 ? num(timing["total"]) : num(item["ocr_ms"])
-        let cands = ["paddle", "qwen", "tencent"].filter { num(timing[$0]) > 0 }
-        let fastKey = cands.min(by: { num(timing[$0]) < num(timing[$1]) }) ?? ""
-        let fastMs = num(timing[fastKey])
-        let ms = fastMs > 0 ? fastMs : (totalMs > 0 ? totalMs : timing.values.reduce(0.0) { max($0, num($1)) })
-        let srcRaw = str(item["ocr_src"])
-        let modelName = fastKey.isEmpty ? srcRaw : fastKey
-        let dur = ms > 0 ? (" · 识别耗时 " + (ms >= 1000 ? String(format: "%.1fs", ms / 1000) : String(format: "%.0fms", ms)) + (modelName.isEmpty ? "" : "（" + modelName + "）")) : ""
+        let dur = imgCodeDuration(item)
         let err = str(item["ocr_error"])
         HStack(spacing: 10) {
             ImageCodeThumb(ts: ts) { img, t in
@@ -538,4 +533,22 @@ struct PanelHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
     }
+}
+
+// 图片口令耗时：与网页一致（最快耗时 + Paddle + Qwen）
+func imgCodeDuration(_ item: [String: Any]) -> String {
+    let t = (item["ocr_timing"] as? [String: Any]) ?? [:]
+    let tot = num(t["total"]) > 0 ? num(t["total"]) : num(item["ocr_ms"])
+    let pd = num(t["paddle"]) > 0 ? num(t["paddle"]) : num(item["paddle_ms"])
+    let qw = num(t["qwen"]) > 0 ? num(t["qwen"]) : num(item["qwen_ms"])
+    var fast = tot
+    if pd > 0 && qw > 0 { fast = min(pd, qw) }
+    else if pd > 0 || qw > 0 { fast = pd > 0 ? pd : qw }
+    func fmt(_ v: Double) -> String { v >= 1000 ? String(format: "%.1fs", v / 1000) : String(format: "%.0fms", v) }
+    var parts: [String] = []
+    if fast > 0 { parts.append("识别耗时 " + fmt(fast)) }
+    if pd > 0 { parts.append("Paddle " + fmt(pd)) }
+    if qw > 0 { parts.append("Qwen " + fmt(qw)) }
+    if parts.isEmpty { return "" }
+    return " · " + parts.joined(separator: " · ")
 }

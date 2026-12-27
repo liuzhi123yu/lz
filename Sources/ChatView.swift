@@ -339,27 +339,31 @@ struct ChatListView: View {
         }
     }
 
+    private var pinnedRows: [ChatConversationRow] {
+        rows.filter { (($0.data["pinned"] as? Bool) ?? false) }
+    }
+    private var normalRows: [ChatConversationRow] {
+        rows.filter { !(($0.data["pinned"] as? Bool) ?? false) }
+    }
+
     var body: some View {
         GeometryReader { geo in
             let visibleHeight = ChatLayout.visibleHeight(for: geo.size.height)
-            let rowHeight = visibleHeight / ChatLayout.visibleRows
             ZStack {
                 List {
-                    ForEach(rows) { row in
-                        rowView(row.data, height: rowHeight)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
-                            .listRowSeparator(.visible)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
-                                    model.deleteConv(gid: row.id)
-                                } label: {
-                                    Text("删除")
-                                }
-                            }
+                    if !pinnedRows.isEmpty {
+                        Section {
+                            ForEach(pinnedRows) { row in rowItem(row) }
+                        }
+                    }
+                    if !normalRows.isEmpty {
+                        Section {
+                            ForEach(normalRows) { row in rowItem(row) }
+                        }
                     }
                 }
                 .frame(height: visibleHeight)
-                .listStyle(.plain)
+                .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
                 .overlay(alignment: .bottom) {
                     Rectangle().fill(cLine).frame(height: 1).allowsHitTesting(false)
@@ -377,13 +381,27 @@ struct ChatListView: View {
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
-            .background(Color.white.ignoresSafeArea())
+            .background(Color(hex: 0xEDEDED).ignoresSafeArea())
         }
         .navigationTitle("聊天")
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func rowView(_ c: [String: Any], height: CGFloat) -> some View {
+    private func rowItem(_ row: ChatConversationRow) -> some View {
+        rowView(row.data)
+            .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+            .listRowSeparator(.visible)
+            .listRowBackground(Color.white)
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                Button(role: .destructive) {
+                    model.deleteConv(gid: row.id)
+                } label: {
+                    Text("删除")
+                }
+            }
+    }
+
+    private func rowView(_ c: [String: Any]) -> some View {
         let gid = str(c["gid"])
         let name = str(c["name"])
         let ts = num(c["lastTs"])
@@ -415,7 +433,6 @@ struct ChatListView: View {
             .buttonStyle(.plain)
         }
         .padding(.vertical, 8)
-        .frame(height: height)
     }
 }
 
@@ -512,22 +529,7 @@ final class ChatAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 // MARK: - 口令清洗
 
 func chatCleanCode(_ text: String) -> String {
-    var s = text
-    s = s.replacingOccurrences(of: "红包", with: "")
-    s = s.replacingOccurrences(of: "口令", with: "")
-    var out = ""
-    for ch in s {
-        var keep = true
-        for sc in ch.unicodeScalars {
-            let v = sc.value
-            let ok = (v >= 0x4E00 && v <= 0x9FFF) || (v >= 0x3400 && v <= 0x4DBF) ||
-                     (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A) ||
-                     (v >= 0x30 && v <= 0x39)
-            if !ok { keep = false; break }
-        }
-        if keep { out.append(ch) }
-    }
-    return out
+    return koulingNormalize(text)
 }
 
 
@@ -826,8 +828,8 @@ struct ChatDetailView: View {
                 if let m = editTarget {
                     let c = chatCleanCode(editText)
                     editTarget = nil
-                    if c.count < 4 {
-                        showBanner("口令至少需要 4 位")
+                    if let err = koulingValidate(c) {
+                        showBanner(err)
                     } else {
                         Task { await submitCode(c, m: m) }
                     }
