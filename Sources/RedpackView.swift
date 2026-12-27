@@ -218,31 +218,45 @@ struct RedpackView: View {
     @ViewBuilder
     private func historyRow(idx: Int, item: [String: Any]) -> some View {
         VStack(spacing: 0) {
-            Button {
-                if expanded.contains(idx) { expanded.remove(idx) } else { expanded.insert(idx) }
-            } label: {
-                HStack(spacing: 12) {
-                    Text(str(item["code"]))
-                        .font(.app(19.2, .bold))
-                        .foregroundColor(cInk)
-                        .lineLimit(1)
-                    Text(commaNumber(num(item["count"])) + " 台设备")
-                        .font(.app(17.5))
-                        .foregroundColor(cMuted)
-                    Spacer(minLength: 8)
-                    Text(money(num(item["amount"])))
-                        .font(.app(19.2, .bold))
-                        .foregroundColor(cBlue)
-                        .monospacedDigit()
-                    Text(str(item["time"]))
-                        .font(.app(17.5))
-                        .foregroundColor(cFaint)
-                        .frame(width: 88, alignment: .trailing)
+            HStack(spacing: 12) {
+                Button {
+                    if expanded.contains(idx) { expanded.remove(idx) } else { expanded.insert(idx) }
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(str(item["code"]))
+                            .font(.app(19.2, .bold))
+                            .foregroundColor(cInk)
+                            .lineLimit(1)
+                        Text(commaNumber(num(item["count"])) + " 台设备")
+                            .font(.app(17.5))
+                            .foregroundColor(cMuted)
+                        Spacer(minLength: 8)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .padding(.vertical, 14)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                Button {
+                    UIPasteboard.general.string = str(item["code"])
+                    showToast("已复制")
+                } label: {
+                    Text("复制")
+                        .font(.app(14, .semibold))
+                        .foregroundColor(cInk)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color(hex: 0xEEF1F5)))
+                }
+                .buttonStyle(.plain)
+                Text(money(num(item["amount"])))
+                    .font(.app(19.2, .bold))
+                    .foregroundColor(cBlue)
+                    .monospacedDigit()
+                Text(str(item["time"]))
+                    .font(.app(17.5))
+                    .foregroundColor(cFaint)
+                    .frame(width: 88, alignment: .trailing)
             }
-            .buttonStyle(.plain)
+            .padding(.vertical, 14)
 
             if expanded.contains(idx) {
                 let devs = (item["devices"] as? [[String: Any]]) ?? []
@@ -358,7 +372,7 @@ struct RedpackView: View {
             DispatchQueue.main.async { if viewerTs == ts { viewerImage = f } }
             return
         }
-        let u = "http://82.157.149.93/liuzhi/api/kouling_img?ts=" + String(format: "%.3f", ts)
+        let u = "http://82.157.149.93/liuzhi/api/kouling_img?ts=" + String(ts)
         if let data = await ChatNet.loadData(URL(string: u)!) {
             if let im = UIImage(data: data) {
                 ChatCache.shared.saveImage(key: "icode_f_" + k, image: im, data: data)
@@ -393,7 +407,7 @@ struct ImageCodeThumb: View {
         let k = ChatCache.tsKey(ts)
         if let t = ChatCache.shared.image(key: "icode_t_" + k) { thumb = t }
         if let f = ChatCache.shared.image(key: "icode_f_" + k) { full = f; return }
-        let base = "http://82.157.149.93/liuzhi/api/kouling_img?ts=" + String(format: "%.3f", ts)
+        let base = "http://82.157.149.93/liuzhi/api/kouling_img?ts=" + String(ts)
         if thumb == nil, let data = await ChatNet.loadData(URL(string: base + "&thumb=1")!) {
             if let im = UIImage(data: data) {
                 ChatCache.shared.saveImage(key: "icode_t_" + k, image: im, data: data)
