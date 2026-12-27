@@ -389,8 +389,8 @@ struct ChatListView: View {
 
     private func rowItem(_ row: ChatConversationRow) -> some View {
         rowView(row.data)
-            .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
-            .listRowSeparator(.visible)
+            .listRowInsets(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24))
+            .listRowSeparator(.hidden)
             .listRowBackground(Color.white)
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 Button(role: .destructive) {
@@ -408,31 +408,38 @@ struct ChatListView: View {
         let isOld = (Date().timeIntervalSince1970 - ts) > 600
         let sub = isOld ? "十分钟内无消息" : str(c["lastText"])
         let pinned = (c["pinned"] as? Bool) ?? false
-        return HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(name.isEmpty ? gid : name)
-                    .font(.app(26, .semibold))
+        let display = name.isEmpty ? gid : name
+        return HStack(spacing: 20) {
+            ChatAvatar(name: display, size: 88)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(display)
+                    .font(.app(30, .semibold))
                     .foregroundColor(cInk)
                     .lineLimit(1)
                 Text(sub)
-                    .font(.app(22))
+                    .font(.app(24))
                     .foregroundColor(Color(hex: 0x888888))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { onOpen(gid) }
-            Button {
-                Task { await model.togglePin(gid: gid, pinned: pinned) }
-            } label: {
-                Text(pinned ? "★" : "☆")
-                    .font(.app(30))
-                    .foregroundColor(pinned ? Color(hex: 0xF59E0B) : Color(hex: 0x9AA5B1))
-                    .frame(width: 56, height: 56)
+            VStack(alignment: .trailing, spacing: 8) {
+                Text(convTimeText(ts))
+                    .font(.app(22))
+                    .foregroundColor(Color(hex: 0xB3B6BC))
+                Button {
+                    Task { await model.togglePin(gid: gid, pinned: pinned) }
+                } label: {
+                    Text(pinned ? "★" : "☆")
+                        .font(.app(28))
+                        .foregroundColor(pinned ? Color(hex: 0xF59E0B) : Color(hex: 0x9AA5B1))
+                        .frame(width: 56, height: 44)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 25)
     }
 }
 
@@ -567,12 +574,12 @@ struct ChatImageView: View {
                     .scaledToFit()
                     .frame(maxWidth: 468, maxHeight: 240, alignment: .leading)
             } else {
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 16)
                     .fill(Color(hex: 0xE5E6EA))
                     .frame(width: 220, height: 160)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
         .contentShape(Rectangle())
         .onTapGesture { onTap(full ?? thumb, ts) }
         .contextMenu {
@@ -605,6 +612,28 @@ struct ChatImageView: View {
 
 // MARK: - 语音条
 
+struct ChatAvatar: View {
+    let name: String
+    let size: CGFloat
+    var body: some View {
+        Text(chatAvatarChar(name))
+            .font(.app(size * 0.44, .bold))
+            .foregroundColor(.white)
+            .frame(width: size, height: size)
+            .background(Circle().fill(chatAvatarColor(name)))
+    }
+}
+
+struct BubbleTail: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.maxX, y: 0))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
 struct ChatVoiceBar: View {
     let cacheKey: String
     let ts: Double
@@ -628,21 +657,21 @@ struct ChatVoiceBar: View {
         Button {
             audio.toggle(ts: ts, cacheKey: cacheKey)
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 12) {
                 if isLoading {
-                    ProgressView().scaleEffect(0.7)
+                    ProgressView().scaleEffect(0.8)
                 } else {
                     Image(systemName: isCurrent && audio.playing ? "pause.fill" : "speaker.wave.2.fill")
-                        .font(.app(22))
-                        .foregroundColor(Color(hex: 0x1769E0))
+                        .font(.app(26))
+                        .foregroundColor(Color(hex: 0x39705B))
                 }
                 Text(label)
-                    .font(.app(24))
-                    .foregroundColor(Color(hex: 0x1A73E8))
+                    .font(.app(28, .semibold))
+                    .foregroundColor(Color(hex: 0x39705B))
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 12)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(hex: 0xE8F0FE)))
+            .padding(.vertical, 14)
+            .padding(.horizontal, 20)
+            .background(RoundedRectangle(cornerRadius: 20).fill(Color.white))
         }
         .buttonStyle(.plain)
     }
@@ -722,7 +751,7 @@ struct ChatDetailView: View {
                     }
                     .coordinateSpace(name: "chatScroll")
                     .frame(height: visibleHeight)
-                    .background(Color(hex: 0xF2F2F5))
+                    .background(Color(hex: 0xEDEDED))
                     .overlay(alignment: .bottom) {
                         Rectangle().fill(cLine).frame(height: 1).allowsHitTesting(false)
                     }
@@ -792,7 +821,7 @@ struct ChatDetailView: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.white.ignoresSafeArea())
+        .background(Color(hex: 0xEDEDED).ignoresSafeArea())
         .navigationTitle(titleName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -852,87 +881,89 @@ struct ChatDetailView: View {
         let sender = str(m["sender"])
         let prevSender: String = idx > 0 ? str(model.msgs[idx - 1]["sender"]) : ""
         let showWho = prevSender != sender
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
             if showWho {
                 Text(sender + "  " + chatTimeText(str(m["time"])))
-                    .font(.app(22))
-                    .foregroundColor(Color(hex: 0x888888))
-                    .padding(.leading, 4)
+                    .font(.app(24))
+                    .foregroundColor(Color(hex: 0x8A8F98))
+                    .padding(.leading, 104)
             }
-            if !audioURL.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ChatVoiceBar(
-                        cacheKey: mediaKey,
-                        ts: ts,
-                        audio: audio
-                    )
-                    let vt = chatVoiceText(text)
-                    if !vt.isEmpty {
-                        Text(vt)
-                            .font(.app(26))
-                            .foregroundColor(cInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 10)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
-                            .frame(maxWidth: 640, alignment: .leading)
-                            .contextMenu {
-                                let code = chatCleanCode(vt)
-                                Button {
-                                    editText = code
-                                    editTarget = m
-                                } label: {
-                                    Label("提交口令", systemImage: "checkmark.circle")
+            HStack(alignment: .top, spacing: 16) {
+                ChatAvatar(name: sender, size: 84)
+                if !audioURL.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ChatVoiceBar(cacheKey: mediaKey, ts: ts, audio: audio)
+                        let vt = chatVoiceText(text)
+                        if !vt.isEmpty {
+                            Text(vt)
+                                .font(.app(28))
+                                .foregroundColor(cInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.vertical, 16)
+                                .padding(.horizontal, 22)
+                                .background(RoundedRectangle(cornerRadius: 20).fill(Color.white))
+                                .frame(maxWidth: 520, alignment: .leading)
+                                .contextMenu {
+                                    let code = chatCleanCode(vt)
+                                    Button {
+                                        editText = code
+                                        editTarget = m
+                                    } label: {
+                                        Label("提交口令", systemImage: "checkmark.circle")
+                                    }
+                                    Button {
+                                        UIPasteboard.general.string = vt
+                                        showBanner("已复制")
+                                    } label: {
+                                        Label("复制", systemImage: "doc.on.doc")
+                                    }
                                 }
+                        }
+                    }
+                } else if !imageURL.isEmpty {
+                    ChatImageView(cacheKey: mediaKey, ts: ts) { img, t in
+                        zoom = 1.0
+                        baseZoom = 1.0
+                        viewerImage = img
+                        viewerTs = t
+                        viewerCacheKey = mediaKey
+                    }
+                } else {
+                    Text(text)
+                        .font(.app(30))
+                        .foregroundColor(cInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 16)
+                        .padding(.horizontal, 22)
+                        .background(RoundedRectangle(cornerRadius: 20).fill(Color.white))
+                        .overlay(alignment: .leading) {
+                            BubbleTail()
+                                .fill(Color.white)
+                                .frame(width: 10, height: 22)
+                                .offset(x: -9, y: 22)
+                        }
+                        .frame(maxWidth: 520, alignment: .leading)
+                        .contextMenu {
+                            let code = chatCleanCode(text)
+                            Button {
+                                editText = code
+                                editTarget = m
+                            } label: {
+                                Label("提交口令", systemImage: "checkmark.circle")
+                            }
+                            if !text.isEmpty {
                                 Button {
-                                    UIPasteboard.general.string = vt
+                                    UIPasteboard.general.string = text
                                     showBanner("已复制")
                                 } label: {
                                     Label("复制", systemImage: "doc.on.doc")
                                 }
                             }
-                    }
-                }
-            } else if !imageURL.isEmpty {
-                ChatImageView(
-                    cacheKey: mediaKey,
-                    ts: ts
-                ) { img, t in
-                    zoom = 1.0
-                    baseZoom = 1.0
-                    viewerImage = img
-                    viewerTs = t
-                    viewerCacheKey = mediaKey
-                }
-            } else {
-                Text(text)
-                    .font(.app(28))
-                    .foregroundColor(cInk)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
-                    .frame(maxWidth: 640, alignment: .leading)
-                    .contextMenu {
-                        let code = chatCleanCode(text)
-                        Button {
-                            editText = code
-                            editTarget = m
-                        } label: {
-                            Label("提交口令", systemImage: "checkmark.circle")
                         }
-                        if !text.isEmpty {
-                            Button {
-                                UIPasteboard.general.string = text
-                                showBanner("已复制")
-                            } label: {
-                                Label("复制", systemImage: "doc.on.doc")
-                            }
-                        }
-                    }
+                }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     private func submitCode(_ code: String, m: [String: Any]) async {

@@ -104,3 +104,33 @@ func koulingValidate(_ raw: String) -> String? {
     }
     return nil
 }
+
+// 聊天头像 / 时间格式
+let chatAvatarPalette: [UInt32] = [0x7B8CFF, 0xFFB057, 0x5EC6A2, 0xE97A9A, 0x75B8FF, 0xB08BFF, 0xFF8F6B, 0x4BB9D0]
+
+func chatAvatarChar(_ name: String) -> String {
+    for ch in name {
+        for sc in ch.unicodeScalars {
+            let v = sc.value
+            let ok = (v >= 0x4E00 && v <= 0x9FFF) || (v >= 0x3400 && v <= 0x4DBF) ||
+                     (v >= 0x30 && v <= 0x39) || (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A)
+            if ok { return String(ch) }
+        }
+    }
+    return "群"
+}
+
+func chatAvatarColor(_ name: String) -> Color {
+    var h = 0
+    for u in name.unicodeScalars { h = (h &* 31 &+ Int(u.value)) & 0x7FFFFFFF }
+    return Color(hex: chatAvatarPalette[h % chatAvatarPalette.count])
+}
+
+func convTimeText(_ ts: Double) -> String {
+    if ts <= 0 { return "" }
+    let d = Date(timeIntervalSince1970: ts)
+    let f = DateFormatter(); f.locale = Locale(identifier: "zh_CN")
+    if Calendar.current.isDateInToday(d) { f.dateFormat = "HH:mm"; return f.string(from: d) }
+    if Calendar.current.isDateInYesterday(d) { f.dateFormat = "HH:mm"; return "昨天 " + f.string(from: d) }
+    f.dateFormat = "M-d"; return f.string(from: d)
+}

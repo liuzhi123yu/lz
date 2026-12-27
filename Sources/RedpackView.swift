@@ -538,17 +538,18 @@ struct PanelHeightKey: PreferenceKey {
 // 图片口令耗时：与网页一致（最快耗时 + Paddle + Qwen）
 func imgCodeDuration(_ item: [String: Any]) -> String {
     let t = (item["ocr_timing"] as? [String: Any]) ?? [:]
-    let tot = num(t["total"]) > 0 ? num(t["total"]) : num(item["ocr_ms"])
-    let pd = num(t["paddle"]) > 0 ? num(t["paddle"]) : num(item["paddle_ms"])
-    let qw = num(t["qwen"]) > 0 ? num(t["qwen"]) : num(item["qwen_ms"])
-    var fast = tot
-    if pd > 0 && qw > 0 { fast = min(pd, qw) }
-    else if pd > 0 || qw > 0 { fast = pd > 0 ? pd : qw }
-    func fmt(_ v: Double) -> String { v >= 1000 ? String(format: "%.1fs", v / 1000) : String(format: "%.0fms", v) }
-    var parts: [String] = []
-    if fast > 0 { parts.append("识别耗时 " + fmt(fast)) }
-    if pd > 0 { parts.append("Paddle " + fmt(pd)) }
-    if qw > 0 { parts.append("Qwen " + fmt(qw)) }
-    if parts.isEmpty { return "" }
-    return " · " + parts.joined(separator: " · ")
+    let srcRaw = str(item["ocr_src"])
+    var fast = 0.0
+    var fastName = ""
+    for k in ["paddle", "qwen", "tencent"] {
+        let v = num(t[k])
+        if v > 0 && (fast == 0 || v < fast) { fast = v; fastName = k }
+    }
+    if fast <= 0 {
+        let tot = num(t["total"]) > 0 ? num(t["total"]) : num(item["ocr_ms"])
+        if tot > 0 { fast = tot; fastName = srcRaw }
+    }
+    if fast <= 0 { return "" }
+    let s = fast >= 1000 ? String(format: "%.1fs", fast / 1000) : String(format: "%.0fms", fast)
+    return " · 识别耗时 " + s + (fastName.isEmpty ? "" : " · " + fastName)
 }
