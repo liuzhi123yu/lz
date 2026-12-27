@@ -391,7 +391,6 @@ struct ChatListView: View {
         rowView(row.data)
             .listRowInsets(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24))
             .listRowSeparator(.hidden)
-            .listRowBackground(Color.white)
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 Button(role: .destructive) {
                     model.deleteConv(gid: row.id)
@@ -409,15 +408,15 @@ struct ChatListView: View {
         let sub = isOld ? "十分钟内无消息" : str(c["lastText"])
         let pinned = (c["pinned"] as? Bool) ?? false
         let display = name.isEmpty ? gid : name
-        return HStack(spacing: 20) {
-            ChatAvatar(name: display, size: 88)
-            VStack(alignment: .leading, spacing: 6) {
+        return HStack(spacing: 16) {
+            ChatAvatar(name: display, size: 72)
+            VStack(alignment: .leading, spacing: 4) {
                 Text(display)
-                    .font(.app(30, .semibold))
+                    .font(.app(16, .semibold))
                     .foregroundColor(cInk)
                     .lineLimit(1)
                 Text(sub)
-                    .font(.app(24))
+                    .font(.app(13))
                     .foregroundColor(Color(hex: 0x888888))
                     .lineLimit(1)
             }
@@ -426,20 +425,20 @@ struct ChatListView: View {
             .onTapGesture { onOpen(gid) }
             VStack(alignment: .trailing, spacing: 8) {
                 Text(convTimeText(ts))
-                    .font(.app(22))
+                    .font(.app(12))
                     .foregroundColor(Color(hex: 0xB3B6BC))
                 Button {
                     Task { await model.togglePin(gid: gid, pinned: pinned) }
                 } label: {
                     Text(pinned ? "★" : "☆")
-                        .font(.app(28))
+                        .font(.app(14))
                         .foregroundColor(pinned ? Color(hex: 0xF59E0B) : Color(hex: 0x9AA5B1))
                         .frame(width: 56, height: 44)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.vertical, 25)
+        .padding(.vertical, 18)
     }
 }
 
@@ -572,7 +571,7 @@ struct ChatImageView: View {
                 Image(uiImage: im)
                     .resizable()
                     .scaledToFit()
-                    .frame(maxWidth: 468, maxHeight: 240, alignment: .leading)
+                    .frame(maxWidth: 360, maxHeight: 220, alignment: .leading)
             } else {
                 RoundedRectangle(cornerRadius: 16)
                     .fill(Color(hex: 0xE5E6EA))
@@ -617,7 +616,7 @@ struct ChatAvatar: View {
     let size: CGFloat
     var body: some View {
         Text(chatAvatarChar(name))
-            .font(.app(size * 0.44, .bold))
+            .font(.app(size * 0.28, .bold))
             .foregroundColor(.white)
             .frame(width: size, height: size)
             .background(Circle().fill(chatAvatarColor(name)))
@@ -662,16 +661,16 @@ struct ChatVoiceBar: View {
                     ProgressView().scaleEffect(0.8)
                 } else {
                     Image(systemName: isCurrent && audio.playing ? "pause.fill" : "speaker.wave.2.fill")
-                        .font(.app(26))
+                        .font(.app(13))
                         .foregroundColor(Color(hex: 0x39705B))
                 }
                 Text(label)
-                    .font(.app(28, .semibold))
+                    .font(.app(14, .semibold))
                     .foregroundColor(Color(hex: 0x39705B))
             }
-            .padding(.vertical, 14)
-            .padding(.horizontal, 20)
-            .background(RoundedRectangle(cornerRadius: 20).fill(Color.white))
+            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color.white))
         }
         .buttonStyle(.plain)
     }
@@ -884,24 +883,24 @@ struct ChatDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             if showWho {
                 Text(sender + "  " + chatTimeText(str(m["time"])))
-                    .font(.app(24))
+                    .font(.app(12))
                     .foregroundColor(Color(hex: 0x8A8F98))
-                    .padding(.leading, 104)
+                    .padding(.leading, 80)
             }
-            HStack(alignment: .top, spacing: 16) {
-                ChatAvatar(name: sender, size: 84)
+            HStack(alignment: .top, spacing: 10) {
+                ChatAvatar(name: sender, size: 64)
                 if !audioURL.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         ChatVoiceBar(cacheKey: mediaKey, ts: ts, audio: audio)
                         let vt = chatVoiceText(text)
                         if !vt.isEmpty {
                             Text(vt)
-                                .font(.app(28))
+                                .font(.app(14))
                                 .foregroundColor(cInk)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .padding(.vertical, 16)
-                                .padding(.horizontal, 22)
-                                .background(RoundedRectangle(cornerRadius: 20).fill(Color.white))
+                                .padding(.vertical, 12)
+                                .padding(.horizontal, 16)
+                                .background(RoundedRectangle(cornerRadius: 16).fill(Color.white))
                                 .frame(maxWidth: 520, alignment: .leading)
                                 .contextMenu {
                                     let code = chatCleanCode(vt)
@@ -930,17 +929,17 @@ struct ChatDetailView: View {
                     }
                 } else {
                     Text(text)
-                        .font(.app(30))
+                        .font(.app(15))
                         .foregroundColor(cInk)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 16)
-                        .padding(.horizontal, 22)
-                        .background(RoundedRectangle(cornerRadius: 20).fill(Color.white))
+                        .padding(.vertical, 12)
+                        .padding(.horizontal, 16)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(Color.white))
                         .overlay(alignment: .leading) {
                             BubbleTail()
                                 .fill(Color.white)
-                                .frame(width: 10, height: 22)
-                                .offset(x: -9, y: 22)
+                                .frame(width: 7, height: 12)
+                                .offset(x: -6, y: 14)
                         }
                         .frame(maxWidth: 520, alignment: .leading)
                         .contextMenu {
