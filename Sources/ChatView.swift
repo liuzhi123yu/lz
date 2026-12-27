@@ -92,6 +92,30 @@ final class ChatCache {
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
+
+    func trimDisk(maxBytes: Int64 = 256 * 1024 * 1024) {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        var entries: [(url: URL, size: Int64, date: Date)] = []
+        var total: Int64 = 0
+        for file in files {
+            guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+                  let size = values.fileSize,
+                  let date = values.contentModificationDate else { continue }
+            entries.append((file, Int64(size), date))
+            total += Int64(size)
+        }
+        guard total > maxBytes else { return }
+        for entry in entries.sorted(by: { $0.date < $1.date }) {
+            mem.removeObject(forKey: entry.url.lastPathComponent as NSString)
+            try? FileManager.default.removeItem(at: entry.url)
+            total -= entry.size
+            if total <= maxBytes { break }
+        }
+    }
 }
 
 // MARK: - Model
@@ -130,7 +154,9 @@ final class ChatModel: ObservableObject {
         req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         req.timeoutInterval = timeout
         let (data, resp) = try await URLSession.shared.data(for: req)
-        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 { throw URLError(.badServerResponse) }
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw URLError(.cannotParseResponse) }
         return obj
     }
@@ -143,7 +169,9 @@ final class ChatModel: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await URLSession.shared.data(for: req)
-        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 { throw URLError(.badServerResponse) }
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw URLError(.cannotParseResponse) }
         return obj
     }
@@ -315,6 +343,7 @@ struct ChatHomeView: View {
         }
         .task(id: active) {
             guard active else { return }
+            DispatchQueue.global(qos: .utility).async { ChatCache.shared.trimDisk() }
             while !Task.isCancelled {
                 await model.fetchConvs()
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -417,7 +446,7 @@ struct ChatListView: View {
         let pinned = (c["pinned"] as? Bool) ?? false
         let display = name.isEmpty ? gid : name
         return HStack(spacing: 18) {
-            ChatAvatar(name: display, size: 80)
+            ChatAvatar(name: display, size: 60)
             VStack(alignment: .leading, spacing: 5) {
                 Text(display)
                     .font(.app(19.2, .semibold))
@@ -888,10 +917,10 @@ struct ChatDetailView: View {
                 Text(sender + "  " + chatTimeText(str(m["time"])))
                     .font(.app(17.5))
                     .foregroundColor(Color(hex: 0x8A8F98))
-                    .padding(.leading, 92)
+                    .padding(.leading, 70)
             }
             HStack(alignment: .top, spacing: 13) {
-                ChatAvatar(name: sender, size: 74)
+                ChatAvatar(name: sender, size: 56)
                 if !audioURL.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         ChatVoiceBar(cacheKey: mediaKey, ts: ts, audio: audio)

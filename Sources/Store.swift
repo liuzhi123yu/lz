@@ -11,6 +11,10 @@ final class Store: ObservableObject {
     @Published var toastText: String? = nil
 
     private let base = "http://82.157.149.93/liuzhi"
+    private var overviewRequest = 0
+    private var koulingRequest = 0
+    private var imageCodesRequest = 0
+    private var pricesRequest = 0
 
     func showToast(_ text: String) {
         toastText = text
@@ -62,35 +66,49 @@ final class Store: ObservableObject {
     }
 
     func loadOverview() async {
+        overviewRequest += 1
+        let request = overviewRequest
         do {
-            overview = try await get("/api/data")
+            let data = try await get("/api/data")
+            guard request == overviewRequest else { return }
+            overview = data
         } catch {
-            runMessage = error.localizedDescription
+            if request == overviewRequest { runMessage = error.localizedDescription }
         }
     }
 
     func loadKouling() async {
+        koulingRequest += 1
+        let request = koulingRequest
         do {
-            kouling = try await get("/api/kouling")
+            let data = try await get("/api/kouling")
+            guard request == koulingRequest else { return }
+            kouling = data
         } catch {
-            runMessage = error.localizedDescription
+            if request == koulingRequest { runMessage = error.localizedDescription }
         }
     }
 
     func loadImgCodes() async {
+        imageCodesRequest += 1
+        let request = imageCodesRequest
         do {
             let d = try await get("/api/kouling_imgpush?t=" + String(Int(Date().timeIntervalSince1970 * 1000)))
+            guard request == imageCodesRequest else { return }
             imgCodes = (d["items"] as? [[String: Any]]) ?? []
         } catch {
             // 图片记录是轮询数据，保留上一次成功结果，避免短暂网络波动清空界面。
         }
     }
     func loadPrices() async {
+        pricesRequest += 1
+        let request = pricesRequest
         do {
             let d = try await get("/api/price_products")
+            guard request == pricesRequest else { return }
             prices = (d["all"] as? [[String: Any]]) ?? []
         } catch {
-            runMessage = error.localizedDescription
+            if request == pricesRequest { runMessage = error.localizedDescription }
         }
     }
 
@@ -143,6 +161,10 @@ final class Store: ObservableObject {
     }
 
     private func loadOverviewIfPossible() async throws {
-        overview = try await get("/api/data")
+        overviewRequest += 1
+        let request = overviewRequest
+        let data = try await get("/api/data")
+        guard request == overviewRequest else { return }
+        overview = data
     }
 }
