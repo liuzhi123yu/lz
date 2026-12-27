@@ -68,7 +68,7 @@ struct RootView: View {
                         .padding(.horizontal, 18)
                         .padding(.vertical, 10)
                         .background(Capsule().fill(Color.black.opacity(0.8)))
-                        .padding(.bottom, 140)
+                        .padding(.bottom, 150)
                 }
             }
             .frame(width: 780, height: h)
