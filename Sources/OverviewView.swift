@@ -3,13 +3,12 @@ import SwiftUI
 struct OverviewView: View {
     @ObservedObject var store: Store
     var active: Bool = true
-    @State private var toastText: String? = nil
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 AppHeader(store: store) { ok in
-                    if ok { showToast("刷新完成") }
+                    if ok { store.showToast("刷新完成") }
                 }
                 if !store.runMessage.isEmpty {
                     Text(store.runMessage)
@@ -37,25 +36,9 @@ struct OverviewView: View {
         .onChange(of: active) { on in
             if on { Task { await store.loadOverview() } }
         }
-        .overlay(alignment: .bottom) {
-            if let t = toastText {
-                Text(t)
-                    .font(.app(22, .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(Capsule().fill(Color.black.opacity(0.8)))
-                    .padding(.bottom, 24)
-            }
-        }
+
     }
 
-    private func showToast(_ text: String) {
-        toastText = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-            if toastText == text { toastText = nil }
-        }
-    }
 
     @ViewBuilder
     private func overviewContent(_ d: [String: Any]) -> some View {

@@ -10,7 +10,6 @@ struct RedpackView: View {
     @State private var busy: Bool = false
     @State private var expanded: Set<Int> = []
     @State private var devPanelHeight: CGFloat = 0
-    @State private var toastText: String? = nil
     @State private var viewerTs: Double? = nil
     @State private var viewerImage: UIImage? = nil
 
@@ -47,17 +46,7 @@ struct RedpackView: View {
         .onReceive(Timer.publish(every: 10, on: .main, in: .common).autoconnect()) { _ in
             if active { Task { await store.loadImgCodes() } }
         }
-        .overlay(alignment: .bottom) {
-            if let t = toastText {
-                Text(t)
-                    .font(.app(22, .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(Capsule().fill(Color.black.opacity(0.8)))
-                    .padding(.bottom, 150)
-            }
-        }
+
         .overlay {
             if let ts = viewerTs {
                 ZStack {
@@ -237,7 +226,7 @@ struct RedpackView: View {
                 .buttonStyle(.plain)
                 Button {
                     UIPasteboard.general.string = str(item["code"])
-                    showToast("已复制")
+                    store.showToast("已复制")
                 } label: {
                     Text("复制")
                         .font(.app(14, .semibold))
@@ -346,7 +335,7 @@ struct RedpackView: View {
             if !text.isEmpty && !pending {
                 Button {
                     UIPasteboard.general.string = text
-                    showToast("已复制")
+                    store.showToast("已复制")
                 } label: {
                     Text("复制")
                         .font(.app(14, .semibold))
@@ -364,12 +353,6 @@ struct RedpackView: View {
         .background(RoundedRectangle(cornerRadius: 12).stroke(cLine, lineWidth: 1))
     }
 
-    private func showToast(_ text: String) {
-        toastText = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-            if toastText == text { toastText = nil }
-        }
-    }
 
     private func loadImgCodeViewer(_ ts: Double) async {
         let k = ChatCache.tsKey(ts)

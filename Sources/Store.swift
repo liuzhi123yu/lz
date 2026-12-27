@@ -8,9 +8,16 @@ final class Store: ObservableObject {
     @Published var imgCodes: [[String: Any]] = []
     @Published var runMessage: String = ""
     @Published var refreshing: Bool = false
+    @Published var toastText: String? = nil
 
     private let base = "http://82.157.149.93/liuzhi"
 
+    func showToast(_ text: String) {
+        toastText = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            if self.toastText == text { self.toastText = nil }
+        }
+    }
     private func makeError(_ msg: String) -> NSError {
         return NSError(domain: "board", code: 1, userInfo: [NSLocalizedDescriptionKey: msg])
     }

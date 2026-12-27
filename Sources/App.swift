@@ -61,6 +61,15 @@ struct RootView: View {
                 .frame(width: 780, height: h, alignment: .topLeading)
                 BoardNav(tab: $tab)
                     .padding(.bottom, 18)
+                if let t = store.toastText {
+                    Text(t)
+                        .font(.app(22, .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(Color.black.opacity(0.8)))
+                        .padding(.bottom, 140)
+                }
             }
             .frame(width: 780, height: h)
             .background(cBg)
