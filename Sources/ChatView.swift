@@ -447,6 +447,8 @@ struct ChatListView: View {
         let display = name.isEmpty ? gid : name
         return HStack(spacing: 18) {
             ChatAvatar(name: display, size: 60)
+                .contentShape(Rectangle())
+                .onTapGesture { onOpen(gid) }
             VStack(alignment: .leading, spacing: 5) {
                 Text(display)
                     .font(.app(19.2, .semibold))
@@ -1019,10 +1021,7 @@ struct ChatDetailView: View {
     }
 
     private func showBanner(_ text: String) {
-        banner = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-            if banner == text { banner = nil }
-        }
+        NotificationCenter.default.post(name: Notification.Name("globalToast"), object: text)
     }
 
     private func loadViewer(_ ts: Double, cacheKey: String) async {

@@ -78,6 +78,9 @@ struct RootView: View {
             .clipped()
         }
         .background(cBg.ignoresSafeArea())
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("globalToast"))) { n in
+            if let t = n.object as? String { store.showToast(t) }
+        }
         .task {
             while !Task.isCancelled {
                 if tab == .overview {
