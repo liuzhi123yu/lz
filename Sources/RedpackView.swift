@@ -218,6 +218,12 @@ struct RedpackView: View {
 
     @ViewBuilder
     private func historyRow(id: String, item: [String: Any]) -> some View {
+        let _amt = num(item["amount"])
+        let _unkCnt = intVal(item["unknown_count"])
+        let _cnt = intVal(item["count"])
+        let _okAmt = _amt > 0 || _unkCnt > 0
+        let amtText: String = _okAmt ? (_amt > 0 ? money(_amt) : "未知金额") : "失败"
+        let amtColor: Color = _okAmt ? (_amt > 0 ? cBlue : cOrange) : cRed
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Button {
@@ -248,9 +254,9 @@ struct RedpackView: View {
                         .background(Capsule().fill(Color(hex: 0xEEF1F5)))
                 }
                 .buttonStyle(.plain)
-                Text(money(num(item["amount"])))
+                Text(amtText)
                     .font(.app(19.2, .bold))
-                    .foregroundColor(cBlue)
+                    .foregroundColor(amtColor)
                     .monospacedDigit()
                 Text(str(item["time"]))
                     .font(.app(17.5))
@@ -477,15 +483,17 @@ struct ResultsListView: View {
             LazyVStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, item in
                     let amount = num(item["amount"])
+                    let _msg = str(item["msg"])
+                    let _unknown = amount <= 0 && _msg.contains("未知金额")
                     HStack(spacing: 8) {
                         Text(str(item["device"]) + " · " + str(item["code"]))
                             .font(.app(19.2))
                             .foregroundColor(cInk)
                             .lineLimit(1)
                         Spacer(minLength: 6)
-                        Text(amount >= 0 ? money(amount) : str(item["msg"]))
+                        Text(_unknown ? "未知金额" : (amount >= 0 ? money(amount) : _msg))
                             .font(.app(19.2, .semibold))
-                            .foregroundColor(cGreen)
+                            .foregroundColor(_unknown ? cOrange : cGreen)
                             .lineLimit(1)
                             .fixedSize()
                     }
@@ -509,6 +517,7 @@ struct HistoryDeviceRow: View {
     var body: some View {
         let amount = num(dv["amount"])
         let ok = amount > 0
+        let unknown = ((dv["unknown"] as? Bool) ?? false) || str(dv["msg"]).contains("未知金额")
         HStack(spacing: 10) {
             Text(str(dv["device"]))
                 .font(.app(17.5, .semibold))
@@ -518,9 +527,9 @@ struct HistoryDeviceRow: View {
                 .padding(.vertical, 2)
                 .background(Capsule().fill(Color(hex: ok ? 0xE7F6EC : 0xFFF4E5)))
             Spacer(minLength: 6)
-            Text(ok ? money(amount) : "未领取")
+            Text(ok ? money(amount) : (unknown ? "未知金额" : "未领取"))
                 .font(.app(17.5, .semibold))
-                .foregroundColor(ok ? cGreen : cRed)
+                .foregroundColor(ok ? cGreen : (unknown ? cOrange : cRed))
                 .monospacedDigit()
             Text(str(dv["time"]))
                 .font(.app(15))
