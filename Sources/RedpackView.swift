@@ -12,35 +12,56 @@ struct RedpackView: View {
     @State private var devPanelHeight: CGFloat = 0
     @State private var viewerTs: Double? = nil
     @State private var viewerImage: UIImage? = nil
-    @State private var showDispatchLog: Bool = false
     @State private var dispatchItems: [[String: Any]] = []
     @State private var dispatchLoading: Bool = false
     @State private var editingRecord: [String: Any]? = nil
+    @State private var selectedDetail: [String: Any]? = nil
+    @State private var navPath: [String] = []
 
     var body: some View {
-        ZStack {
-            mainScroll
-            if showDispatchLog {
-                DispatchLogView(items: dispatchItems, loading: dispatchLoading) {
-                    showDispatchLog = false
+        NavigationStack(path: $navPath) {
+            ZStack {
+                mainScroll
+                if let ts = viewerTs {
+                    ZStack {
+                        Color.black.ignoresSafeArea()
+                        if let im = viewerImage {
+                            Image(uiImage: im).resizable().scaledToFit().padding(8)
+                        } else {
+                            ProgressView().tint(.white)
+                        }
+                    }
+                    .onTapGesture { viewerTs = nil; viewerImage = nil }
+                    .task(id: ts) { await loadImgCodeViewer(ts) }
                 }
             }
-            if let ed = editingRecord {
-                RecordEditView(store: store, item: ed) {
-                    editingRecord = nil
-                }
-            }
-            if let ts = viewerTs {
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    if let im = viewerImage {
-                        Image(uiImage: im).resizable().scaledToFit().padding(8)
-                    } else {
-                        ProgressView().tint(.white)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: String.self) { dest in
+                if dest == "dispatch" {
+                    DispatchLogView(items: dispatchItems, loading: dispatchLoading) { it in
+                        selectedDetail = it
+                        navPath.append("detail")
+                    }
+                    .toolbar(.visible, for: .navigationBar)
+                    .navigationTitle("下发记录")
+                    .navigationBarTitleDisplayMode(.inline)
+                } else if dest == "detail" {
+                    if let it = selectedDetail {
+                        DispatchDetailView(item: it)
+                            .toolbar(.visible, for: .navigationBar)
+                            .navigationTitle("下发详情")
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
+                } else if dest == "edit" {
+                    if let ed = editingRecord {
+                        RecordEditView(store: store, item: ed) {
+                            if !navPath.isEmpty { navPath.removeLast() }
+                        }
+                        .toolbar(.visible, for: .navigationBar)
+                        .navigationTitle("修改口令记录")
+                        .navigationBarTitleDisplayMode(.inline)
                     }
                 }
-                .onTapGesture { viewerTs = nil; viewerImage = nil }
-                .task(id: ts) { await loadImgCodeViewer(ts) }
             }
         }
     }
@@ -87,7 +108,7 @@ struct RedpackView: View {
     private func openDispatchLog() {
         dispatchLoading = true
         dispatchItems = []
-        showDispatchLog = true
+        navPath.append("dispatch")
         Task {
             let items = await store.loadDispatchLog()
             await MainActor.run {
@@ -320,6 +341,7 @@ struct RedpackView: View {
         .overlay(alignment: .bottom) { SectionRowLine() }
         .onLongPressGesture(minimumDuration: 0.45) {
             editingRecord = item
+            navPath.append("edit")
         }
     }
 
@@ -606,21 +628,10 @@ func imgCodeDuration(_ item: [String: Any]) -> String {
 struct DispatchLogView: View {
     let items: [[String: Any]]
     let loading: Bool
-    var onBack: () -> Void
+    var onOpen: ([String: Any]) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Button { onBack() } label: {
-                    Text("‹ 返回").font(.app(19.2, .semibold)).foregroundColor(cInk)
-                }.buttonStyle(.plain)
-                Spacer()
-                Text("下发记录").font(.app(24.5, .bold)).foregroundColor(cInk)
-                Spacer()
-                Text("‹ 返回").font(.app(19.2, .semibold)).foregroundColor(.clear)
-                    .frame(width: 70)
-            }
-            .padding(.bottom, 12)
             if loading {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
             } else if items.isEmpty {
@@ -638,7 +649,7 @@ struct DispatchLogView: View {
             }
         }
         .padding(.horizontal, 24)
-        .padding(.top, 22)
+        .padding(.top, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(cBg)
     }
@@ -649,11 +660,25 @@ struct DispatchLogView: View {
         let rows = deviceRows(evs)
         PanelBox {
             VStack(alignment: .leading, spacing: 6) {
-                Text(str(it["code"])).font(.app(21, .bold)).foregroundColor(cInk)
-                Text("时间 " + str(it["time"])).font(.app(15.6)).foregroundColor(cFaint)
-                Text("触发：" + str(it["trigger"]))
-                    .font(.app(15.6)).foregroundColor(cMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(str(it["code"])).font(.app(21, .bold)).foregroundColor(cInk)
+                        Text("时间 " + str(it["time"])).font(.app(15.6)).foregroundColor(cFaint)
+                        Text("触发：" + triggerText(it))
+                            .font(.app(15.6)).foregroundColor(cMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                        let txt = str(it["text"])
+                        if !txt.isEmpty {
+                            Text("原文：" + txt)
+                                .font(.app(15.6)).foregroundColor(cMuted)
+                                .lineLimit(2)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if !str(it["image_ts"]).isEmpty {
+                        DispatchThumb(ts: str(it["image_ts"]))
+                    }
+                }
                 SectionRowLine().padding(.vertical, 4)
                 if rows.isEmpty {
                     Text("暂无设备回传").font(.app(17.5)).foregroundColor(cFaint)
@@ -669,6 +694,17 @@ struct DispatchLogView: View {
                 }
             }
         }
+        .contentShape(Rectangle())
+        .onTapGesture { onOpen(it) }
+    }
+
+    private func triggerText(_ it: [String: Any]) -> String {
+        let ch = str(it["channel"])
+        let rule = str(it["rule"])
+        if !ch.isEmpty {
+            return rule.isEmpty ? ch : (ch + " · " + rule)
+        }
+        return str(it["trigger"])
     }
 
     private func deviceRows(_ events: [[String: Any]]) -> [(String, String, Color)] {
@@ -686,7 +722,7 @@ struct DispatchLogView: View {
                 names[dev] = no.isEmpty ? dev : "#\(no) \(dev)"
             }
             if ev == "deliver" || ev == "tw_deliver" { delivered.insert(dev) }
-            if ev == "report" { reports[dev, default: []].append(e) }
+            if ev == "report" || ev == "late_report" { reports[dev, default: []].append(e) }
         }
         var out: [(String, String, Color)] = []
         for dev in order {
@@ -710,6 +746,119 @@ struct DispatchLogView: View {
             }
         }
         return out
+    }
+}
+
+struct DispatchThumb: View {
+    let ts: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let im = image {
+                Image(uiImage: im).resizable().scaledToFill()
+            } else {
+                Rectangle().fill(Color(hex: 0xF2F4F7))
+            }
+        }
+        .frame(width: 64, height: 64)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .task(id: ts) {
+            if let im = ChatCache.shared.image(key: "dlog_t_" + ts) { image = im; return }
+            let u = "http://82.157.149.93/liuzhi/api/kouling_img?ts=" + ts
+            if let data = await ChatNet.loadData(URL(string: u)!) {
+                if let im = UIImage(data: data) {
+                    ChatCache.shared.saveImage(key: "dlog_t_" + ts, image: im, data: data)
+                    DispatchQueue.main.async { image = im }
+                }
+            }
+        }
+    }
+}
+
+struct DispatchDetailView: View {
+    let item: [String: Any]
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 12) {
+                let analysis = str(item["analysis"])
+                let context = str(item["context"])
+                if !analysis.isEmpty || !context.isEmpty {
+                    if !analysis.isEmpty {
+                        detailCard(title: "AI 识别与分析") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                kv("识别口令", str(item["code"]))
+                                let conf = num(item["confidence"])
+                                if conf > 0 {
+                                    kv("置信度", String(format: "%.0f%%", conf), color: cGreen)
+                                }
+                                Text("分析").font(.app(15.6)).foregroundColor(cMuted)
+                                Text(analysis)
+                                    .font(.app(17.5)).foregroundColor(Color(hex: 0x303238))
+                                    .lineSpacing(4)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    if !context.isEmpty {
+                        detailCard(title: "群聊记录（原文 · 发给 DeepSeek 的上下文）") {
+                            Text(context)
+                                .font(.app(16))
+                                .foregroundColor(Color(hex: 0x303238))
+                                .lineSpacing(4)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } else {
+                    detailCard(title: "触发信息") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            kv("口令", str(item["code"]))
+                            kv("时间", str(item["time"]))
+                            kv("触发规则", triggerText(item))
+                            let txt = str(item["text"])
+                            if !txt.isEmpty { kv("原文", txt) }
+                            let g = str(item["group"])
+                            if !g.isEmpty { kv("群", g) }
+                            let s = str(item["sender"])
+                            if !s.isEmpty { kv("发送人", s) }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 14)
+            .padding(.bottom, 100)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(cBg)
+    }
+
+    private func triggerText(_ it: [String: Any]) -> String {
+        let ch = str(it["channel"])
+        let rule = str(it["rule"])
+        if !ch.isEmpty { return rule.isEmpty ? ch : (ch + " · " + rule) }
+        return str(it["trigger"])
+    }
+
+    private func kv(_ k: String, _ v: String, color: Color = cInk) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(k).font(.app(15.6)).foregroundColor(cMuted).frame(width: 90, alignment: .leading)
+            Text(v).font(.app(17.5, .semibold)).foregroundColor(color)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func detailCard<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        PanelBox {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.app(13, .heavy)).kerning(1.6).foregroundColor(cFaint)
+                SectionRowLine()
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
@@ -738,17 +887,12 @@ struct RecordEditView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Button { onClose() } label: {
-                    Text("‹ 返回").font(.app(19.2, .semibold)).foregroundColor(cInk)
-                }.buttonStyle(.plain)
-                Spacer()
-                Text("修改口令记录").font(.app(24.5, .bold)).foregroundColor(cInk)
                 Spacer()
                 Button { save() } label: {
                     Text(saving ? "保存中…" : "保存").font(.app(19.2, .semibold)).foregroundColor(cInk)
                 }.buttonStyle(.plain).disabled(saving)
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, 8)
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(str(item["code"])).font(.app(24.5, .bold)).foregroundColor(cInk)

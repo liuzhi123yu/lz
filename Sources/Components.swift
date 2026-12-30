@@ -55,7 +55,7 @@ struct AppHeader: View {
             Button {
                 Task { await store.toggleDsh() }
             } label: {
-                Text(store.dshBusy ? store.dshBusyLabel : (store.dshActive ? "吃大米饭" : "躺着睡觉中"))
+                Text(store.dshBusy ? store.dshBusyLabel : (store.dshActive ? "吃大米饭中" : "躺着睡觉中"))
                     .font(.app(19.2, .semibold))
                     .foregroundColor(.white)
                     .padding(.horizontal, 13)
