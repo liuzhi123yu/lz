@@ -675,9 +675,6 @@ struct DispatchLogView: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    if !str(it["image_ts"]).isEmpty {
-                        DispatchThumb(ts: str(it["image_ts"]))
-                    }
                 }
                 SectionRowLine().padding(.vertical, 4)
                 if rows.isEmpty {
@@ -778,12 +775,34 @@ struct DispatchThumb: View {
 
 struct DispatchDetailView: View {
     let item: [String: Any]
+    @State private var fullImageUrl: URL? = nil
+    @State private var showFullImage: Bool = false
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 12) {
                 let analysis = str(item["analysis"])
                 let context = str(item["context"])
+                let imgTs = str(item["image_ts"])
+                if !imgTs.isEmpty, let imgUrl = URL(string: "http://82.157.149.93/liuzhi/api/kouling_img?ts=" + imgTs) {
+                    detailCard(title: "口令原图") {
+                        AsyncImage(url: imgUrl) { phase in
+                            switch phase {
+                            case .success(let img):
+                                img.resizable().scaledToFit().frame(maxWidth: .infinity)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        fullImageUrl = imgUrl
+                                        showFullImage = true
+                                    }
+                            case .failure(_):
+                                Text("图片加载失败").font(.app(17.5)).foregroundColor(cFaint)
+                            default:
+                                ProgressView()
+                            }
+                        }
+                    }
+                }
                 if !analysis.isEmpty || !context.isEmpty {
                     if !analysis.isEmpty {
                         detailCard(title: "AI 识别与分析") {
@@ -832,6 +851,11 @@ struct DispatchDetailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(cBg)
+        .fullScreenCover(isPresented: $showFullImage) {
+            if let u = fullImageUrl {
+                FullScreenImageView(url: u)
+            }
+        }
     }
 
     private func triggerText(_ it: [String: Any]) -> String {
@@ -1035,5 +1059,39 @@ struct RecordEditView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - 全屏图片查看（点击详情页原图放大，双指缩放，点一下关闭）
+
+struct FullScreenImageView: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let img):
+                    img.resizable().scaledToFit()
+                        .scaleEffect(scale)
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { v in scale = min(max(lastScale * v, 1), 5) }
+                                .onEnded { _ in lastScale = scale }
+                        )
+                case .failure(_):
+                    Text("图片加载失败").font(.app(17.5)).foregroundColor(.white)
+                default:
+                    ProgressView().tint(.white)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { dismiss() }
+        .statusBarHidden(true)
     }
 }
