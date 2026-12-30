@@ -43,7 +43,6 @@ struct RedpackView: View {
                     .task(id: ts) { await loadImgCodeViewer(ts) }
                 }
             }
-            .padding(.top, topSafeDesign)
             .background(cBg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { dest in
