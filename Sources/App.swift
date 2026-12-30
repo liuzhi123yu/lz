@@ -27,15 +27,13 @@ struct JingYingApp: App {
 }
 
 enum BoardTab: Int {
-    case overview = 0
-    case chat = 1
-    case redpack = 2
-    case pricing = 3
+    case chat = 0
+    case redpack = 1
 }
 
 struct RootView: View {
     @StateObject private var store = Store()
-    @State private var tab: BoardTab = .overview
+    @State private var tab: BoardTab = .redpack
     @State private var chatRefresh: Int = 0
     @State private var chatReset: Int = 0
     @Environment(\.scenePhase) private var phase
@@ -46,18 +44,12 @@ struct RootView: View {
             let h = geo.size.height / s
             ZStack(alignment: .bottom) {
                 ZStack {
-                    OverviewView(store: store, active: tab == .overview)
-                        .opacity(tab == .overview ? 1 : 0)
-                        .allowsHitTesting(tab == .overview)
                     ChatHomeView(active: tab == .chat, refreshToken: chatRefresh, resetToken: chatReset)
                         .opacity(tab == .chat ? 1 : 0)
                         .allowsHitTesting(tab == .chat)
                     RedpackView(store: store, active: tab == .redpack)
                         .opacity(tab == .redpack ? 1 : 0)
                         .allowsHitTesting(tab == .redpack)
-                    PricingView(store: store, active: tab == .pricing)
-                        .opacity(tab == .pricing ? 1 : 0)
-                        .allowsHitTesting(tab == .pricing)
                 }
                 .frame(width: 780, height: h, alignment: .topLeading)
                 BoardNav(tab: $tab, onSelect: { t in
@@ -84,20 +76,10 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("globalToast"))) { n in
             if let t = n.object as? String { store.showToast(t) }
         }
-        .task {
-            while !Task.isCancelled {
-                if tab == .overview {
-                    await store.loadOverview()
-                }
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
-            }
-        }
         .onChange(of: phase) { p in
             if p == .active {
                 switch tab {
-                case .overview: Task { await store.loadOverview() }
                 case .redpack: Task { await store.loadKouling() }
-                case .pricing: Task { await store.loadPrices() }
                 case .chat: chatRefresh += 1
                 }
             }
@@ -110,12 +92,10 @@ struct BoardNav: View {
     var onSelect: (BoardTab) -> Void = { _ in }
 
     private let items: [(String, String)] = [
-        ("house", "house.fill"),
         ("bubble.left", "bubble.left.fill"),
-        ("envelope", "envelope.fill"),
-        ("slider.horizontal.3", "slider.horizontal.3")
+        ("envelope", "envelope.fill")
     ]
-    private let offsets: [CGFloat] = [-268.3, -89.3, 89.3, 268.3]
+    private let offsets: [CGFloat] = [-89.3, 89.3]
 
     var body: some View {
         ZStack {
@@ -123,10 +103,10 @@ struct BoardNav: View {
                 .fill(Color.white)
                 .frame(width: 624, height: 90)
                 .shadow(color: Color.black.opacity(0.14), radius: 18, x: 0, y: 8)
-            ForEach(0..<4, id: \.self) { i in
+            ForEach(0..<2, id: \.self) { i in
                 let on = tab.rawValue == i
                 Button {
-                    let nt = BoardTab(rawValue: i) ?? .overview
+                    let nt = BoardTab(rawValue: i) ?? .chat
                     tab = nt
                     onSelect(nt)
                 } label: {

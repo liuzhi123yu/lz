@@ -1,4 +1,4 @@
-name: build-ipa
+﻿name: build-ipa
 on:
   push:
   workflow_dispatch:
@@ -22,10 +22,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out/Payload
-          cp -R build/Build/Products/Release-iphoneos/JingYing.app out/Payload/
+          cp -R build/Build/Products/Release-iphoneos/LinYueChen.app out/Payload/
           cd out
-          zip -qr ../JingYing.ipa Payload
+          zip -qr ../LinYueChen.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: JingYing-ipa
-          path: JingYing.ipa
+          name: LinYueChen-ipa
+          path: LinYueChen.ipa

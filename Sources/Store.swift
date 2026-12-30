@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import UIKit
 
 @MainActor
@@ -86,7 +86,7 @@ final class Store: ObservableObject {
         koulingRequest += 1
         let request = koulingRequest
         do {
-            let data = try await get("/api/kouling")
+            let data = try await get("/api/kouling_lin")
             guard request == koulingRequest else { return }
             kouling = data
         } catch {
@@ -235,7 +235,7 @@ final class Store: ObservableObject {
 
     func loadDispatchLog() async -> [[String: Any]] {
         do {
-            let d = try await get("/api/kouling_dispatch_log")
+            let d = try await get("/api/kouling_dispatch_log?only=lin")
             return (d["items"] as? [[String: Any]]) ?? []
         } catch {
             return []
