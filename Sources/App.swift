@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import UIKit
 
 @main
@@ -95,13 +95,13 @@ struct BoardNav: View {
         ("bubble.left", "bubble.left.fill"),
         ("envelope", "envelope.fill")
     ]
-    private let offsets: [CGFloat] = [-89.3, 89.3]
+    private let offsets: [CGFloat] = [-48, 48]
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 45)
                 .fill(Color.white)
-                .frame(width: 624, height: 90)
+                .frame(width: 320, height: 90)
                 .shadow(color: Color.black.opacity(0.14), radius: 18, x: 0, y: 8)
             ForEach(0..<2, id: \.self) { i in
                 let on = tab.rawValue == i
@@ -125,6 +125,6 @@ struct BoardNav: View {
                 .offset(x: offsets[i])
             }
         }
-        .frame(width: 624, height: 90)
+        .frame(width: 320, height: 90)
     }
 }

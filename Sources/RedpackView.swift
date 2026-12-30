@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import Combine
 import UIKit
 
@@ -44,6 +44,7 @@ struct RedpackView: View {
                 }
             }
             .padding(.top, topSafeDesign)
+            .background(cBg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { dest in
                 if dest == "dispatch" {
@@ -73,6 +74,7 @@ struct RedpackView: View {
                 }
             }
         }
+        .background(cBg.ignoresSafeArea())
     }
 
     private var mainScroll: some View {
