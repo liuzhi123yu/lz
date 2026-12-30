@@ -235,7 +235,7 @@ final class Store: ObservableObject {
 
     func loadDispatchLog() async -> [[String: Any]] {
         do {
-            let d = try await get("/api/kouling_dispatch_log?only=lin")
+            let d = try await get("/api/kouling_dispatch_log")
             return (d["items"] as? [[String: Any]]) ?? []
         } catch {
             return []
