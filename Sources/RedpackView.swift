@@ -790,11 +790,6 @@ struct DispatchDetailView: View {
                             switch phase {
                             case .success(let img):
                                 img.resizable().scaledToFit().frame(maxWidth: .infinity)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        fullImageUrl = imgUrl
-                                        showFullImage = true
-                                    }
                             case .failure(_):
                                 Text("图片加载失败").font(.app(17.5)).foregroundColor(cFaint)
                             default:
@@ -851,11 +846,6 @@ struct DispatchDetailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(cBg)
-        .fullScreenCover(isPresented: $showFullImage) {
-            if let u = fullImageUrl {
-                FullScreenImageView(url: u)
-            }
-        }
     }
 
     private func triggerText(_ it: [String: Any]) -> String {
