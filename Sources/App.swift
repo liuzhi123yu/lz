@@ -102,7 +102,6 @@ struct BoardNav: View {
             RoundedRectangle(cornerRadius: 45)
                 .fill(Color.white)
                 .frame(width: 320, height: 90)
-                .shadow(color: Color.black.opacity(0.14), radius: 18, x: 0, y: 8)
             ForEach(0..<2, id: \.self) { i in
                 let on = tab.rawValue == i
                 Button {
