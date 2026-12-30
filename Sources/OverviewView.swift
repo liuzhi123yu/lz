@@ -50,6 +50,9 @@ struct OverviewView: View {
         let pay = num(today["pay"])
         let profit = num(kami["profit"])
         let marginText: String = pay > 0 ? String(format: "%.1f%%", profit / pay * 100) : "—"
+        let monthPay = num(month["pay"])
+        let monthProfit = num(month["profit"])
+        let monthMarginText: String = monthPay > 0 ? String(format: "%.1f%%", monthProfit / monthPay * 100) : "—"
         let savedAt = str(today["saved_at"])
         let note = savedAt.isEmpty ? "等待数据更新" : "数据更新于 " + savedAt
         let trendTotal = week.filter { !((($0["empty"] as? Bool) ?? false)) }.reduce(0.0) { $0 + num($1["profit"]) }
@@ -90,7 +93,7 @@ struct OverviewView: View {
                 MetricCard(label: "卡券利润", value: money(profit), sub: "利润率 " + marginText, color: cBlue)
                 MetricCard(label: "今日订单", value: commaNumber(num(today["orders"])), sub: "已完成 " + commaNumber(num(today["paid_orders"])), color: cGreen)
                 MetricCard(label: "待收货金额", value: money(num(today["total_pending"])), sub: commaNumber(num(today["pending"])) + " 笔待收货", color: cOrange)
-                MetricCard(label: "本月净利", value: money(num(month["profit"])), sub: commaNumber(num(month["orders"])) + " 笔订单", color: cPurple)
+                MetricCard(label: "本月净利", value: money(num(month["profit"])), sub: "利润率 " + monthMarginText, color: cPurple)
             }
             .padding(.bottom, 12)
 

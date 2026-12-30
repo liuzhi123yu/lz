@@ -37,6 +37,7 @@ struct RootView: View {
     @StateObject private var store = Store()
     @State private var tab: BoardTab = .overview
     @State private var chatRefresh: Int = 0
+    @State private var chatReset: Int = 0
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -48,7 +49,7 @@ struct RootView: View {
                     OverviewView(store: store, active: tab == .overview)
                         .opacity(tab == .overview ? 1 : 0)
                         .allowsHitTesting(tab == .overview)
-                    ChatHomeView(active: tab == .chat, refreshToken: chatRefresh)
+                    ChatHomeView(active: tab == .chat, refreshToken: chatRefresh, resetToken: chatReset)
                         .opacity(tab == .chat ? 1 : 0)
                         .allowsHitTesting(tab == .chat)
                     RedpackView(store: store, active: tab == .redpack)
@@ -59,7 +60,9 @@ struct RootView: View {
                         .allowsHitTesting(tab == .pricing)
                 }
                 .frame(width: 780, height: h, alignment: .topLeading)
-                BoardNav(tab: $tab)
+                BoardNav(tab: $tab, onSelect: { t in
+                    if t == .chat { chatReset += 1 }
+                })
                     .padding(.bottom, 18)
                 if let t = store.toastText {
                     Text(t)
@@ -104,6 +107,7 @@ struct RootView: View {
 
 struct BoardNav: View {
     @Binding var tab: BoardTab
+    var onSelect: (BoardTab) -> Void = { _ in }
 
     private let items: [(String, String)] = [
         ("house", "house.fill"),
@@ -122,7 +126,9 @@ struct BoardNav: View {
             ForEach(0..<4, id: \.self) { i in
                 let on = tab.rawValue == i
                 Button {
-                    tab = BoardTab(rawValue: i) ?? .overview
+                    let nt = BoardTab(rawValue: i) ?? .overview
+                    tab = nt
+                    onSelect(nt)
                 } label: {
                     ZStack {
                         if on {

@@ -329,6 +329,7 @@ final class ChatModel: ObservableObject {
 struct ChatHomeView: View {
     let active: Bool
     let refreshToken: Int
+    var resetToken: Int = 0
     @StateObject private var model = ChatModel()
     @StateObject private var audio = ChatAudioPlayer()
     @State private var path: [String] = []
@@ -351,6 +352,9 @@ struct ChatHomeView: View {
         }
         .onChange(of: refreshToken) { _ in
             Task { await model.fetchConvs() }
+        }
+        .onChange(of: resetToken) { _ in
+            path = []
         }
     }
 

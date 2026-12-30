@@ -12,8 +12,40 @@ struct RedpackView: View {
     @State private var devPanelHeight: CGFloat = 0
     @State private var viewerTs: Double? = nil
     @State private var viewerImage: UIImage? = nil
+    @State private var showDispatchLog: Bool = false
+    @State private var dispatchItems: [[String: Any]] = []
+    @State private var dispatchLoading: Bool = false
+    @State private var editingRecord: [String: Any]? = nil
 
     var body: some View {
+        ZStack {
+            mainScroll
+            if showDispatchLog {
+                DispatchLogView(items: dispatchItems, loading: dispatchLoading) {
+                    showDispatchLog = false
+                }
+            }
+            if let ed = editingRecord {
+                RecordEditView(store: store, item: ed) {
+                    editingRecord = nil
+                }
+            }
+            if let ts = viewerTs {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    if let im = viewerImage {
+                        Image(uiImage: im).resizable().scaledToFit().padding(8)
+                    } else {
+                        ProgressView().tint(.white)
+                    }
+                }
+                .onTapGesture { viewerTs = nil; viewerImage = nil }
+                .task(id: ts) { await loadImgCodeViewer(ts) }
+            }
+        }
+    }
+
+    private var mainScroll: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 composer
@@ -50,19 +82,17 @@ struct RedpackView: View {
         .onReceive(Timer.publish(every: 3, on: .main, in: .common).autoconnect()) { _ in
             if active { Task { await store.loadKouling() } }
         }
+    }
 
-        .overlay {
-            if let ts = viewerTs {
-                ZStack {
-                    Color.black.ignoresSafeArea()
-                    if let im = viewerImage {
-                        Image(uiImage: im).resizable().scaledToFit().padding(8)
-                    } else {
-                        ProgressView().tint(.white)
-                    }
-                }
-                .onTapGesture { viewerTs = nil; viewerImage = nil }
-                .task(id: ts) { await loadImgCodeViewer(ts) }
+    private func openDispatchLog() {
+        dispatchLoading = true
+        dispatchItems = []
+        showDispatchLog = true
+        Task {
+            let items = await store.loadDispatchLog()
+            await MainActor.run {
+                dispatchItems = items
+                dispatchLoading = false
             }
         }
     }
@@ -156,12 +186,13 @@ struct RedpackView: View {
     private func contentGrid(_ k: [String: Any]) -> some View {
         let devices = (k["devices"] as? [[String: Any]]) ?? []
         let results = (k["results"] as? [[String: Any]]) ?? []
+        let totalAmt = devices.reduce(0.0) { $0 + num($1["today_amt"]) }
 
         HStack(alignment: .top, spacing: 12) {
             PanelBox {
                 VStack(alignment: .leading, spacing: 0) {
                     PanelHeading(eyebrow: "DEVICES", title: "在线设备",
-                                 meta: "\(devices.count + 1) 台")
+                                 meta: "总金额 " + money(totalAmt))
                         .padding(.bottom, 12)
                     DeviceGridView(devices: devices)
                 }
@@ -173,7 +204,9 @@ struct RedpackView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     PanelHeading(eyebrow: "RESULTS", title: "最近领取")
                         .padding(.bottom, 12)
-                    ResultsListView(rows: results)
+                    ResultsListView(rows: results) { _ in
+                        openDispatchLog()
+                    }
                 }
             }
             .frame(width: 280, height: devPanelHeight > 0 ? devPanelHeight : nil)
@@ -285,6 +318,9 @@ struct RedpackView: View {
             }
         }
         .overlay(alignment: .bottom) { SectionRowLine() }
+        .onLongPressGesture(minimumDuration: 0.45) {
+            editingRecord = item
+        }
     }
 
     private var imageCodesPanel: some View {
@@ -419,11 +455,7 @@ struct DeviceGridView: View {
     let devices: [[String: Any]]
 
     private var items: [[String: Any]] {
-        var list = devices
-        let sumOk = devices.reduce(0.0) { $0 + num($1["today_ok"]) }
-        let sumAmt = devices.reduce(0.0) { $0 + num($1["today_amt"]) }
-        list.append(["name": "柳枝枝枝", "battery": 100, "today_ok": sumOk, "today_amt": sumAmt, "fake": true])
-        return list
+        return devices
     }
 
     private let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
@@ -477,6 +509,7 @@ struct DeviceCard: View {
 
 struct ResultsListView: View {
     let rows: [[String: Any]]
+    var onTap: ([String: Any]) -> Void = { _ in }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -499,6 +532,8 @@ struct ResultsListView: View {
                     }
                     .frame(height: 45.3)
                     .overlay(alignment: .bottom) { SectionRowLine() }
+                    .contentShape(Rectangle())
+                    .onTapGesture { onTap(item) }
                 }
             }
         }
@@ -564,4 +599,297 @@ func imgCodeDuration(_ item: [String: Any]) -> String {
     if fast <= 0 { return "" }
     let s = fast >= 1000 ? String(format: "%.1fs", fast / 1000) : String(format: "%.0fms", fast)
     return " · 识别耗时 " + s + (fastName.isEmpty ? "" : " · " + fastName)
+}
+
+// MARK: - 下发记录新页面（所有设备、所有记录、不去重）
+
+struct DispatchLogView: View {
+    let items: [[String: Any]]
+    let loading: Bool
+    var onBack: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Button { onBack() } label: {
+                    Text("‹ 返回").font(.app(19.2, .semibold)).foregroundColor(cInk)
+                }.buttonStyle(.plain)
+                Spacer()
+                Text("下发记录").font(.app(24.5, .bold)).foregroundColor(cInk)
+                Spacer()
+                Text("‹ 返回").font(.app(19.2, .semibold)).foregroundColor(.clear)
+                    .frame(width: 70)
+            }
+            .padding(.bottom, 12)
+            if loading {
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+            } else if items.isEmpty {
+                Text("暂无下发记录").font(.app(19.2)).foregroundColor(cFaint)
+                    .frame(maxWidth: .infinity).padding(.top, 40)
+            } else {
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, it in
+                            card(it)
+                        }
+                    }
+                    .padding(.bottom, 100)
+                }
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(cBg)
+    }
+
+    @ViewBuilder
+    private func card(_ it: [String: Any]) -> some View {
+        let evs = (it["events"] as? [[String: Any]]) ?? []
+        let rows = deviceRows(evs)
+        PanelBox {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(str(it["code"])).font(.app(21, .bold)).foregroundColor(cInk)
+                Text("时间 " + str(it["time"])).font(.app(15.6)).foregroundColor(cFaint)
+                Text("触发：" + str(it["trigger"]))
+                    .font(.app(15.6)).foregroundColor(cMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                SectionRowLine().padding(.vertical, 4)
+                if rows.isEmpty {
+                    Text("暂无设备回传").font(.app(17.5)).foregroundColor(cFaint)
+                } else {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        HStack(alignment: .top, spacing: 10) {
+                            Text(row.0).font(.app(17.5, .semibold)).foregroundColor(cInk).lineLimit(1)
+                            Spacer(minLength: 6)
+                            Text(row.1).font(.app(17.5, .semibold)).foregroundColor(row.2)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func deviceRows(_ events: [[String: Any]]) -> [(String, String, Color)] {
+        var order: [String] = []
+        var names: [String: String] = [:]
+        var reports: [String: [[String: Any]]] = [:]
+        var delivered: Set<String> = []
+        for e in events {
+            let ev = str(e["event"])
+            let dev = str(e["device"])
+            if dev.isEmpty { continue }
+            if names[dev] == nil {
+                order.append(dev)
+                let no = str(e["device_no"])
+                names[dev] = no.isEmpty ? dev : "#\(no) \(dev)"
+            }
+            if ev == "deliver" || ev == "tw_deliver" { delivered.insert(dev) }
+            if ev == "report" { reports[dev, default: []].append(e) }
+        }
+        var out: [(String, String, Color)] = []
+        for dev in order {
+            let title = names[dev] ?? dev
+            let rs = reports[dev] ?? []
+            if rs.isEmpty {
+                if delivered.contains(dev) {
+                    out.append((title, "已下发 · 未回传", cOrange))
+                }
+            } else {
+                for r in rs {
+                    let amt = num(r["amount"])
+                    let msg = str(r["msg"])
+                    let tm = str(r["time"])
+                    if amt > 0 {
+                        out.append((title, money(amt) + " · " + tm, cGreen))
+                    } else {
+                        out.append((title, (msg.isEmpty ? "未领取" : msg) + " · " + tm, cOrange))
+                    }
+                }
+            }
+        }
+        return out
+    }
+}
+
+// MARK: - 修改口令记录（长按进入）
+
+struct RecordEditView: View {
+    @ObservedObject var store: Store
+    let item: [String: Any]
+    var onClose: () -> Void
+
+    struct EditRow: Identifiable {
+        let id: String
+        let device: String
+        let original: String
+        var text: String
+        let isNew: Bool
+    }
+
+    @State private var rows: [EditRow] = []
+    @State private var inited: Bool = false
+    @State private var addDevice: String = ""
+    @State private var addAmount: String = ""
+    @State private var saving: Bool = false
+    @State private var errText: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Button { onClose() } label: {
+                    Text("‹ 返回").font(.app(19.2, .semibold)).foregroundColor(cInk)
+                }.buttonStyle(.plain)
+                Spacer()
+                Text("修改口令记录").font(.app(24.5, .bold)).foregroundColor(cInk)
+                Spacer()
+                Button { save() } label: {
+                    Text(saving ? "保存中…" : "保存").font(.app(19.2, .semibold)).foregroundColor(cInk)
+                }.buttonStyle(.plain).disabled(saving)
+            }
+            .padding(.bottom, 12)
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(str(item["code"])).font(.app(24.5, .bold)).foregroundColor(cInk)
+                    Text("时间 " + str(item["time"])).font(.app(17.5)).foregroundColor(cFaint)
+                        .padding(.top, 4).padding(.bottom, 12)
+                    ForEach($rows) { $row in
+                        HStack(spacing: 12) {
+                            Text(row.device).font(.app(19.2, .semibold)).foregroundColor(cInk)
+                            Spacer(minLength: 8)
+                            TextField("金额", text: $row.text)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .font(.app(19.2, .bold))
+                                .foregroundColor(cBlue)
+                                .frame(width: 130)
+                                .padding(.horizontal, 10)
+                                .frame(height: 38)
+                                .background(RoundedRectangle(cornerRadius: 9).fill(cSurface2))
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(cLine, lineWidth: 1))
+                        }
+                        .padding(.vertical, 10)
+                        .overlay(alignment: .bottom) { SectionRowLine() }
+                    }
+                    Text("添加设备领取金额").font(.app(17.5, .semibold)).foregroundColor(cMuted)
+                        .padding(.top, 18).padding(.bottom, 8)
+                    if availDevices.isEmpty {
+                        Text("没有可添加的柳枝设备").font(.app(17.5)).foregroundColor(cFaint)
+                    } else {
+                        HStack(spacing: 10) {
+                            Menu {
+                                ForEach(availDevices, id: \.self) { d in
+                                    Button(d) { addDevice = d }
+                                }
+                            } label: {
+                                Text(addDevice.isEmpty ? "选择设备" : addDevice)
+                                    .font(.app(19.2, .semibold))
+                                    .foregroundColor(cInk)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 38)
+                                    .background(RoundedRectangle(cornerRadius: 9).fill(cSurface2))
+                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(cLine, lineWidth: 1))
+                            }
+                            TextField("金额", text: $addAmount)
+                                .keyboardType(.decimalPad)
+                                .font(.app(19.2))
+                                .padding(.horizontal, 10)
+                                .frame(width: 120, height: 38)
+                                .background(RoundedRectangle(cornerRadius: 9).fill(cSurface2))
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(cLine, lineWidth: 1))
+                            Button {
+                                addRow()
+                            } label: {
+                                Text("添加")
+                                    .font(.app(17.5, .semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 38)
+                                    .background(RoundedRectangle(cornerRadius: 9).fill(cInk))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    if !errText.isEmpty {
+                        Text(errText).font(.app(17.5)).foregroundColor(cRed).padding(.top, 10)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(cBg)
+        .onAppear { initRows() }
+    }
+
+    private var prioDevices: [String] {
+        let devs = (store.kouling?["devices"] as? [[String: Any]]) ?? []
+        return devs.map { str($0["name"]) }.filter { !$0.isEmpty }
+    }
+
+    private var availDevices: [String] {
+        let used = Set(rows.map { $0.device })
+        return prioDevices.filter { !used.contains($0) }
+    }
+
+    private func initRows() {
+        guard !inited else { return }
+        inited = true
+        let devs = (item["devices"] as? [[String: Any]]) ?? []
+        rows = devs.map { dv in
+            let d = str(dv["device"])
+            let a = num(dv["amount"])
+            let t = a > 0 ? String(format: "%.2f", a) : ""
+            return EditRow(id: d, device: d, original: t, text: t, isNew: false)
+        }
+    }
+
+    private func addRow() {
+        errText = ""
+        let d = addDevice
+        if d.isEmpty { errText = "请选择设备"; return }
+        let t = addAmount.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let v = Double(t), v >= 0 else { errText = "金额格式不对"; return }
+        if rows.contains(where: { $0.device == d }) { errText = "该设备已在列表里"; return }
+        rows.append(EditRow(id: d, device: d, original: "", text: String(format: "%.2f", v), isNew: true))
+        addAmount = ""
+        addDevice = ""
+    }
+
+    private func save() {
+        errText = ""
+        let code = str(item["code"])
+        var changes: [(String, Double)] = []
+        for r in rows {
+            let t = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty { continue }
+            guard let v = Double(t), v >= 0 else {
+                errText = "金额格式不对：" + r.device
+                return
+            }
+            if !r.isNew && t == r.original { continue }
+            changes.append((r.device, v))
+        }
+        if changes.isEmpty { onClose(); return }
+        saving = true
+        Task {
+            do {
+                for (d, v) in changes {
+                    try await store.editRecord(code: code, device: d, amount: v)
+                }
+                await store.loadKouling()
+                await MainActor.run {
+                    saving = false
+                    onClose()
+                }
+            } catch {
+                await MainActor.run {
+                    saving = false
+                    errText = error.localizedDescription
+                }
+            }
+        }
+    }
 }

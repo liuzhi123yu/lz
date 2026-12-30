@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @MainActor
 final class Store: ObservableObject {
@@ -9,6 +10,10 @@ final class Store: ObservableObject {
     @Published var runMessage: String = ""
     @Published var refreshing: Bool = false
     @Published var toastText: String? = nil
+    @Published var dshActive: Bool = false
+    @Published var dshBusy: Bool = false
+    @Published var dshBusyLabel: String = ""
+    private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
 
     private let base = "http://82.157.149.93/liuzhi"
     private var overviewRequest = 0
@@ -131,7 +136,21 @@ final class Store: ObservableObject {
         if refreshing { return false }
         refreshing = true
         runMessage = "正在刷新数据"
-        defer { refreshing = false }
+        let app = UIApplication.shared
+        bgTaskId = app.beginBackgroundTask(withName: "JingYingRefresh") { [weak self] in
+            Task { @MainActor in
+                guard let self = self, self.bgTaskId != .invalid else { return }
+                UIApplication.shared.endBackgroundTask(self.bgTaskId)
+                self.bgTaskId = .invalid
+            }
+        }
+        defer {
+            refreshing = false
+            if bgTaskId != .invalid {
+                app.endBackgroundTask(bgTaskId)
+                bgTaskId = .invalid
+            }
+        }
         do {
             let r = try await post("/api/run", body: [:], headers: ["X-Run": "1"])
             if let busy = r["busy"] as? Bool, busy {
@@ -166,5 +185,67 @@ final class Store: ObservableObject {
         let data = try await get("/api/data")
         guard request == overviewRequest else { return }
         overview = data
+    }
+
+    // MARK: - DSH 控制（吃大米饭 = 运行中，躺着睡觉中 = 已停止）
+
+    func loadDshStatus() async {
+        do {
+            let d = try await get("/api/dsh_status")
+            dshActive = (d["active"] as? Bool) ?? false
+        } catch {}
+    }
+
+    func toggleDsh() async {
+        if dshBusy { return }
+        dshBusy = true
+        defer { dshBusy = false }
+        do {
+            let st = try await get("/api/dsh_status")
+            let on = (st["active"] as? Bool) ?? false
+            if on {
+                dshBusyLabel = "关闭中"
+                _ = try await post("/api/dsh_stop", body: [:])
+                var done = false
+                for _ in 0..<24 {
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                    let s = try await get("/api/dsh_status")
+                    if !((s["active"] as? Bool) ?? false) { done = true; break }
+                }
+                dshActive = !done
+                showToast(done ? "关闭成功" : "关闭失败")
+            } else {
+                dshBusyLabel = "开启中"
+                _ = try await post("/api/dsh_start", body: [:])
+                var done = false
+                for _ in 0..<30 {
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                    let s = try await get("/api/dsh_status")
+                    if (s["active"] as? Bool) ?? false { done = true; break }
+                }
+                dshActive = done
+                showToast(done ? "开启成功" : "开启失败")
+            }
+        } catch {
+            showToast("操作失败")
+        }
+    }
+
+    // MARK: - 下发记录 / 修改口令记录
+
+    func loadDispatchLog() async -> [[String: Any]] {
+        do {
+            let d = try await get("/api/kouling_dispatch_log")
+            return (d["items"] as? [[String: Any]]) ?? []
+        } catch {
+            return []
+        }
+    }
+
+    func editRecord(code: String, device: String, amount: Double) async throws {
+        let r = try await post("/api/kouling_record_edit", body: ["code": code, "device": device, "amount": amount])
+        if let ok = r["ok"] as? Bool, ok == false {
+            throw makeError((r["error"] as? String) ?? "保存失败")
+        }
     }
 }

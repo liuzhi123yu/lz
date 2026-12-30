@@ -53,6 +53,18 @@ struct AppHeader: View {
             }
             Spacer(minLength: 12)
             Button {
+                Task { await store.toggleDsh() }
+            } label: {
+                Text(store.dshBusy ? store.dshBusyLabel : (store.dshActive ? "吃大米饭" : "躺着睡觉中"))
+                    .font(.app(19.2, .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 13)
+                    .frame(height: 36)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(cInk))
+            }
+            .buttonStyle(.plain)
+            .disabled(store.dshBusy)
+            Button {
                 Task {
                     let ok = await store.runRefresh()
                     onRefresh(ok)
@@ -69,5 +81,6 @@ struct AppHeader: View {
             .disabled(store.refreshing)
         }
         .padding(.bottom, 18)
+        .task { await store.loadDshStatus() }
     }
 }
