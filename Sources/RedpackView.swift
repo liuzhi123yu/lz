@@ -18,6 +18,14 @@ struct RedpackView: View {
     @State private var selectedDetail: [String: Any]? = nil
     @State private var navPath: [String] = []
 
+    // NavigationStack 隐藏导航栏后，根页面在缩放容器里内容会顶到状态栏下面，补回状态栏高度
+    private var topSafeDesign: CGFloat {
+        let w = UIScreen.main.bounds.width
+        let s = w > 0 ? w / 780.0 : 0.5
+        let top = (UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top) ?? 0
+        return top / s
+    }
+
     var body: some View {
         NavigationStack(path: $navPath) {
             ZStack {
@@ -35,6 +43,7 @@ struct RedpackView: View {
                     .task(id: ts) { await loadImgCodeViewer(ts) }
                 }
             }
+            .padding(.top, topSafeDesign)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { dest in
                 if dest == "dispatch" {
