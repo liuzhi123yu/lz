@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import UIKit
 
 @main
@@ -6,7 +6,7 @@ struct JingYingApp: App {
     init() {
         let appearance = UINavigationBarAppearance()
         appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = UIColor(red: 0.97, green: 0.97, blue: 0.98, alpha: 1)
+        appearance.backgroundColor = UIColor(red: 0xF4/255.0, green: 0xF5/255.0, blue: 0xF7/255.0, alpha: 1)
         appearance.titleTextAttributes = [
             .font: UIFont.systemFont(ofSize: 32, weight: .semibold),
             .foregroundColor: UIColor(red: 0.09, green: 0.09, blue: 0.1, alpha: 1)
