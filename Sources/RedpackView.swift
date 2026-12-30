@@ -44,7 +44,8 @@ struct RedpackView: View {
                 }
             }
             .background(cBg.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle("口令红包")
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: String.self) { dest in
                 if dest == "dispatch" {
                     DispatchLogView(items: dispatchItems, loading: dispatchLoading) { it in
