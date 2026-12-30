@@ -1,4 +1,4 @@
-import SwiftUI
+﻿import SwiftUI
 import AVFoundation
 import UIKit
 import Combine
@@ -422,7 +422,7 @@ struct ChatListView: View {
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
-            .background(Color(hex: 0xEDEDED).ignoresSafeArea())
+            .background(cBg.ignoresSafeArea())
         }
         .navigationTitle("聊天")
         .navigationBarTitleDisplayMode(.inline)
@@ -788,7 +788,7 @@ struct ChatDetailView: View {
                     }
                     .coordinateSpace(name: "chatScroll")
                     .frame(height: visibleHeight)
-                    .background(Color(hex: 0xEDEDED))
+                    .background(cBg)
                     .overlay(alignment: .bottom) {
                         Rectangle().fill(cLine).frame(height: 1).allowsHitTesting(false)
                     }
@@ -858,7 +858,7 @@ struct ChatDetailView: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color(hex: 0xEDEDED).ignoresSafeArea())
+        .background(cBg.ignoresSafeArea())
         .navigationTitle(titleName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
