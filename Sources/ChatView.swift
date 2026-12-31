@@ -780,8 +780,10 @@ struct ChatDetailView: View {
 
     var body: some View {
         GeometryReader { outer in
-            let visibleHeight = ChatLayout.visibleHeight(for: outer.size.height)
-            ZStack(alignment: .bottom) {
+            let visibleHeight = ChatLayout.visibleHeight(for: outer.size.height) - 84
+            VStack(spacing: 0) {
+                chatHeader
+                ZStack(alignment: .bottom) {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(alignment: .leading, spacing: 0) {
@@ -884,6 +886,7 @@ struct ChatDetailView: View {
                     }
                 }
             }
+            }
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(cBg.ignoresSafeArea())
@@ -975,6 +978,56 @@ struct ChatDetailView: View {
             }
         } message: {
             Text("可修改后提交（手动提交不推送）")
+        }
+    }
+
+    // 自定义顶部栏（微信样式：返回 + 群名称 + ···）
+    private var chatHeader: some View {
+        HStack(spacing: 0) {
+            Button { dismiss() } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 21, weight: .semibold))
+                    Text("聊天")
+                        .font(.app(19.2, .semibold))
+                }
+                .foregroundColor(Color(hex: 0x0A84FF))
+                .frame(width: 92, height: 84, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 2)
+            Text(titleName)
+                .font(.app(19.2, .semibold))
+                .foregroundColor(cInk)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity)
+            Spacer(minLength: 2)
+            Menu {
+                Button {
+                    showBlockWords = true
+                } label: {
+                    Label("添加屏蔽词", systemImage: "text.badge.xmark")
+                }
+                Button(role: .destructive) {
+                    showBlockConfirm = true
+                } label: {
+                    Label("屏蔽群聊", systemImage: "nosign")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(cInk)
+                    .frame(width: 84, height: 84)
+                    .contentShape(Rectangle())
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 84)
+        .background(cBg)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(cLine).frame(height: 1)
         }
     }
 
