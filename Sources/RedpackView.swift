@@ -668,7 +668,7 @@ struct DispatchLogView: View {
     @ViewBuilder
     private func card(_ it: [String: Any]) -> some View {
         let evs = (it["events"] as? [[String: Any]]) ?? []
-        let rows = deviceRows(evs)
+        let rows = deviceRows(it)
         PanelBox {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top, spacing: 12) {
@@ -715,12 +715,57 @@ struct DispatchLogView: View {
         return str(it["trigger"])
     }
 
-    private func deviceRows(_ events: [[String: Any]]) -> [(String, String, Color)] {
+        private func deviceRows(_ it: [String: Any]) -> [(String, String, Color)] {
+        let evs = (it["events"] as? [[String: Any]]) ?? []
+        var nos: [String: String] = [:]
+        for e in evs {
+            let d = str(e["device"])
+            let no = str(e["device_no"])
+            if !d.isEmpty, !no.isEmpty, nos[d] == nil { nos[d] = no }
+        }
+        if let devs = it["devices"] as? [[String: Any]], !devs.isEmpty {
+            var out: [(String, String, Color)] = []
+            for d in devs {
+                let dev = str(d["device"])
+                if dev.isEmpty { continue }
+                let no = nos[dev] ?? ""
+                let title = no.isEmpty ? dev : "#\(no) \(dev)"
+                let st = str(d["status"])
+                let amt = num(d["amount"])
+                let msg = str(d["msg"])
+                let rt = str(d["report_time"])
+                let dt = str(d["deliver_time"])
+                let to = str(d["timeout_time"])
+                var txt = ""
+                var col = cMuted
+                if st == "已回传" {
+                    if amt > 0 {
+                        txt = money(amt)
+                        if !rt.isEmpty { txt += " · 回传 " + rt }
+                        col = cGreen
+                    } else {
+                        txt = (msg.isEmpty ? "未领取" : msg)
+                        if !rt.isEmpty { txt += " · 回传 " + rt }
+                        col = cOrange
+                    }
+                } else if st == "已下发未回传" {
+                    txt = "已下发未回传"
+                    if !dt.isEmpty { txt += " · 下发 " + dt }
+                    if !to.isEmpty { txt += " · 超时 " + to }
+                    col = cOrange
+                } else {
+                    txt = st.isEmpty ? "未下发" : st
+                    if !dt.isEmpty { txt += " · 下发 " + dt }
+                }
+                out.append((title, txt, col))
+            }
+            return out
+        }
         var order: [String] = []
         var names: [String: String] = [:]
         var reports: [String: [[String: Any]]] = [:]
         var delivered: Set<String> = []
-        for e in events {
+        for e in evs {
             let ev = str(e["event"])
             let dev = str(e["device"])
             if dev.isEmpty { continue }
