@@ -749,7 +749,7 @@ struct DispatchLogView: View {
                         col = cOrange
                     }
                 } else if st == "已下发未回传" {
-                    txt = "已下发未回传"
+                    txt = "下发未回传"
                     if !dt.isEmpty { txt += " · 下发 " + dt }
                     col = cOrange
                 } else {
