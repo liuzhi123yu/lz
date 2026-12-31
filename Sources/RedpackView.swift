@@ -751,7 +751,6 @@ struct DispatchLogView: View {
                 } else if st == "已下发未回传" {
                     txt = "已下发未回传"
                     if !dt.isEmpty { txt += " · 下发 " + dt }
-                    if !to.isEmpty { txt += " · 超时 " + to }
                     col = cOrange
                 } else {
                     txt = st.isEmpty ? "未下发" : st
