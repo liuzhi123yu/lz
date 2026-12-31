@@ -52,9 +52,7 @@ struct RootView: View {
                         .allowsHitTesting(tab == .redpack)
                 }
                 .frame(width: 780, height: h, alignment: .topLeading)
-                BoardNav(tab: $tab, onSelect: { t in
-                    if t == .chat { chatReset += 1 }
-                })
+                BoardNav(tab: $tab)
                     .padding(.bottom, 18)
                 if let t = store.toastText {
                     Text(t)
