@@ -754,6 +754,8 @@ struct ChatDetailView: View {
     @State private var zoom: CGFloat = 1.0
     @State private var baseZoom: CGFloat = 1.0
     @State private var showBlockConfirm: Bool = false
+    @State private var showBlockWords: Bool = false
+    @State private var blockWords: [String] = []
     @Environment(\.dismiss) private var dismiss
 
     private var titleName: String {
@@ -767,6 +769,8 @@ struct ChatDetailView: View {
     private var rowItems: [MsgRow] {
         var out: [MsgRow] = []
         for (i, m) in model.msgs.enumerated() {
+            let _txt = str(m["text"])
+            if !blockWords.isEmpty && blockWords.contains(where: { !$0.isEmpty && _txt.localizedCaseInsensitiveContains($0) }) { continue }
             let mid = str(m["mid"])
             let key = mid.isEmpty ? ("ts" + ChatCache.tsKey(num(m["ts"]))) : mid
             out.append(MsgRow(id: key, idx: i, m: m))
@@ -791,6 +795,10 @@ struct ChatDetailView: View {
                                     Text("十分钟内无消息").font(.app(17.5)).foregroundColor(cFaint)
                                         .frame(maxWidth: .infinity).padding(.top, 40)
                                 }
+                            }
+                            if !model.msgs.isEmpty && rowItems.isEmpty {
+                                Text("消息已被屏蔽词过滤").font(.app(17.5)).foregroundColor(cFaint)
+                                    .frame(maxWidth: .infinity).padding(.top, 40)
                             }
                             ForEach(rowItems) { row in
                                 messageRow(idx: row.idx, m: row.m)
@@ -885,6 +893,11 @@ struct ChatDetailView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
+                    Button {
+                        showBlockWords = true
+                    } label: {
+                        Label("添加屏蔽词", systemImage: "text.badge.xmark")
+                    }
                     Button(role: .destructive) {
                         showBlockConfirm = true
                     } label: {
@@ -915,7 +928,13 @@ struct ChatDetailView: View {
         } message: {
             Text("屏蔽后该群将不再显示在群列表中")
         }
-        .onAppear { if active { model.startGroup(gid) } }
+        .sheet(isPresented: $showBlockWords) {
+            BlockWordsSheet(gid: gid, words: $blockWords)
+        }
+        .onAppear {
+            blockWords = UserDefaults.standard.stringArray(forKey: "chat_block_words_" + gid) ?? []
+            if active { model.startGroup(gid) }
+        }
         .onDisappear {
             audio.stop()
             model.stopGroup()
@@ -1107,5 +1126,67 @@ struct BottomYKey: PreferenceKey {
     static var defaultValue: CGFloat = .greatestFiniteMagnitude
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
+    }
+}
+
+struct BlockWordsSheet: View {
+    let gid: String
+    @Binding var words: [String]
+    @Environment(\.dismiss) private var dismiss
+    @State private var input: String = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    TextField("输入屏蔽词", text: $input)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+                    Button("添加") { addWord() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                Text("含屏蔽词的消息在群聊里不显示（仅本群生效，其他功能不受影响）")
+                    .font(.footnote).foregroundColor(.secondary).padding(.horizontal, 16)
+                if words.isEmpty {
+                    Spacer()
+                    Text("暂无屏蔽词").foregroundColor(.secondary).frame(maxWidth: .infinity)
+                    Spacer()
+                } else {
+                    List {
+                        ForEach(words, id: \.self) { w in
+                            HStack {
+                                Text(w)
+                                Spacer()
+                                Button(role: .destructive) { removeWord(w) } label: { Image(systemName: "trash") }
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("屏蔽词")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("完成") { dismiss() } } }
+        }
+    }
+
+    private func addWord() {
+        let w = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if w.isEmpty { return }
+        if !words.contains(w) { words.append(w) }
+        save()
+        input = ""
+    }
+
+    private func removeWord(_ w: String) {
+        words.removeAll { $0 == w }
+        save()
+    }
+
+    private func save() {
+        UserDefaults.standard.set(words, forKey: "chat_block_words_" + gid)
     }
 }
