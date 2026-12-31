@@ -828,15 +828,12 @@ struct ChatDetailView: View {
                     }
                     .refreshable { await model.reloadGroup(gid) }
                     .onChange(of: model.msgs.count) { n in
-                        if n == 0 { lastCount = 0; return }
-                        let first = lastCount <= 0
+                        if model.msgs.isEmpty { return }
+                        let first = lastCount < 0
                         lastCount = n
                         // 只在刚进入群时定位到最新；之后来新消息不自动滚动，保持当前阅读位置
                         if first {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                                proxy.scrollTo("bottomAnchor", anchor: .bottom)
-                            }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            DispatchQueue.main.async {
                                 proxy.scrollTo("bottomAnchor", anchor: .bottom)
                             }
                         }
