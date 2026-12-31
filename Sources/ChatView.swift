@@ -176,6 +176,25 @@ final class ChatModel: ObservableObject {
         return obj
     }
 
+    // 屏蔽群聊（调用网页端同样的 /block_group 接口，经 /liuzhi 代理）
+    func blockGroup(name: String, gid: String) async -> Bool {
+        guard let url = URL(string: "http://82.157.149.93/liuzhi/api/block_group") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["name": name, "blocked": true])
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return false }
+            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any], (obj["ok"] as? Bool) == true else { return false }
+            hidden[gid] = Date().timeIntervalSince1970 + 86400.0 * 3650.0
+            saveHidden()
+            convs.removeAll { str($0["gid"]) == gid }
+            return true
+        } catch { return false }
+    }
+
     // MARK: 群列表
 
     func fetchConvs() async {
@@ -734,6 +753,8 @@ struct ChatDetailView: View {
     @State private var lastCount: Int = -1
     @State private var zoom: CGFloat = 1.0
     @State private var baseZoom: CGFloat = 1.0
+    @State private var showBlockConfirm: Bool = false
+    @Environment(\.dismiss) private var dismiss
 
     private var titleName: String {
         if !name.isEmpty && name != gid { return name }
@@ -800,11 +821,10 @@ struct ChatDetailView: View {
                         if model.msgs.isEmpty { return }
                         let first = lastCount < 0
                         lastCount = n
-                        if atBottom || first {
+                        // 只在刚进入群时定位到最新；之后来新消息不自动滚动，保持当前阅读位置
+                        if first {
                             DispatchQueue.main.async {
-                                withAnimation(.easeOut(duration: 0.15)) {
-                                    proxy.scrollTo("bottomAnchor", anchor: .bottom)
-                                }
+                                proxy.scrollTo("bottomAnchor", anchor: .bottom)
                             }
                         }
                     }
@@ -862,6 +882,39 @@ struct ChatDetailView: View {
         .navigationTitle(titleName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Menu {
+                    Button(role: .destructive) {
+                        showBlockConfirm = true
+                    } label: {
+                        Label("屏蔽群聊", systemImage: "nosign")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundColor(cInk)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+            }
+        }
+        .confirmationDialog("屏蔽群聊", isPresented: $showBlockConfirm, titleVisibility: .visible) {
+            Button("屏蔽该群聊", role: .destructive) {
+                Task {
+                    let ok = await model.blockGroup(name: titleName, gid: gid)
+                    if ok {
+                        showBanner("已屏蔽该群聊")
+                        dismiss()
+                    } else {
+                        showBanner("屏蔽失败，请重试")
+                    }
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("屏蔽后该群将不再显示在群列表中")
+        }
         .onAppear { if active { model.startGroup(gid) } }
         .onDisappear {
             audio.stop()
