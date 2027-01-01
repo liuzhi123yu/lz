@@ -30,7 +30,8 @@ enum BoardTab: Int {
     case overview = 0
     case chat = 1
     case redpack = 2
-    case pricing = 3
+    case console = 3
+    case pricing = 4
 }
 
 struct RootView: View {
@@ -55,6 +56,9 @@ struct RootView: View {
                     RedpackView(store: store, active: tab == .redpack)
                         .opacity(tab == .redpack ? 1 : 0)
                         .allowsHitTesting(tab == .redpack)
+                    KoulingConsoleView(store: store, active: tab == .console)
+                        .opacity(tab == .console ? 1 : 0)
+                        .allowsHitTesting(tab == .console)
                     PricingView(store: store, active: tab == .pricing)
                         .opacity(tab == .pricing ? 1 : 0)
                         .allowsHitTesting(tab == .pricing)
@@ -95,6 +99,7 @@ struct RootView: View {
                 switch tab {
                 case .overview: Task { await store.loadOverview() }
                 case .redpack: Task { await store.loadKouling() }
+                case .console: break
                 case .pricing: Task { await store.loadPrices() }
                 case .chat: chatRefresh += 1
                 }
@@ -111,16 +116,18 @@ struct BoardNav: View {
         ("house", "house.fill"),
         ("bubble.left", "bubble.left.fill"),
         ("envelope", "envelope.fill"),
+        ("paperplane", "paperplane.fill"),
         ("slider.horizontal.3", "slider.horizontal.3")
     ]
-    private let offsets: [CGFloat] = [-268.3, -89.3, 89.3, 268.3]
+    // 五个入口使用等距布局，避免新增入口后右侧拥挤或出现空白。
+    private let offsets: [CGFloat] = [-288, -144, 0, 144, 288]
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 45)
                 .fill(Color.white)
-                .frame(width: 624, height: 90)
-            ForEach(0..<4, id: \.self) { i in
+                .frame(width: 700, height: 90)
+            ForEach(0..<items.count, id: \.self) { i in
                 let on = tab.rawValue == i
                 Button {
                     let nt = BoardTab(rawValue: i) ?? .overview
@@ -142,6 +149,6 @@ struct BoardNav: View {
                 .offset(x: offsets[i])
             }
         }
-        .frame(width: 624, height: 90)
+        .frame(width: 700, height: 90)
     }
 }
