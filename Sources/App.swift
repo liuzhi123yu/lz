@@ -1,4 +1,4 @@
-﻿import SwiftUI
+import SwiftUI
 import UIKit
 
 @main
@@ -29,6 +29,7 @@ struct JingYingApp: App {
 enum BoardTab: Int {
     case chat = 0
     case redpack = 1
+    case console = 2
 }
 
 struct RootView: View {
@@ -50,6 +51,9 @@ struct RootView: View {
                     RedpackView(store: store, active: tab == .redpack)
                         .opacity(tab == .redpack ? 1 : 0)
                         .allowsHitTesting(tab == .redpack)
+                    KoulingConsoleView(store: store, active: tab == .console)
+                        .opacity(tab == .console ? 1 : 0)
+                        .allowsHitTesting(tab == .console)
                 }
                 .frame(width: 780, height: h, alignment: .topLeading)
                 BoardNav(tab: $tab)
@@ -79,6 +83,7 @@ struct RootView: View {
                 switch tab {
                 case .redpack: Task { await store.loadKouling() }
                 case .chat: chatRefresh += 1
+                case .console: break
                 }
             }
         }
@@ -91,16 +96,17 @@ struct BoardNav: View {
 
     private let items: [(String, String)] = [
         ("bubble.left", "bubble.left.fill"),
-        ("envelope", "envelope.fill")
+        ("envelope", "envelope.fill"),
+        ("paperplane", "paperplane.fill")
     ]
-    private let offsets: [CGFloat] = [-48, 48]
+    private let offsets: [CGFloat] = [-110, 0, 110]
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 45)
                 .fill(Color.white)
-                .frame(width: 320, height: 90)
-            ForEach(0..<2, id: \.self) { i in
+                .frame(width: 430, height: 90)
+            ForEach(0..<items.count, id: \.self) { i in
                 let on = tab.rawValue == i
                 Button {
                     let nt = BoardTab(rawValue: i) ?? .chat
@@ -122,6 +128,6 @@ struct BoardNav: View {
                 .offset(x: offsets[i])
             }
         }
-        .frame(width: 320, height: 90)
+        .frame(width: 430, height: 90)
     }
 }

@@ -16,6 +16,8 @@ final class Store: ObservableObject {
     private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
 
     private let base = "http://82.157.149.93/liuzhi"
+    // 口令控制台使用根路径接口。保持现有 /liuzhi 基地址不变，避免影响其他页面。
+    private let forceBase = "http://82.157.149.93"
     private var overviewRequest = 0
     private var koulingRequest = 0
     private var imageCodesRequest = 0
@@ -68,6 +70,76 @@ final class Store: ObservableObject {
         }
         if let err = obj["error"] as? String, !err.isEmpty { throw makeError(err) }
         return obj
+    }
+
+    // MARK: - 口令控制台（根路径 80 端口接口）
+
+    private func forceRequest(_ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> Data {
+        guard let url = URL(string: forceBase + path) else { throw makeError("网址错误") }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = method == "GET" ? 25 : 30
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw makeError("接口返回异常") }
+        guard (200..<300).contains(http.statusCode) else {
+            var message = "HTTP \(http.statusCode)"
+            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let error = obj["error"] as? String, !error.isEmpty {
+                message = error
+            }
+            throw makeError(message)
+        }
+        return data
+    }
+
+    func sendForce2(_ code: String) async throws -> [String: Any] {
+        let data = try await forceRequest("/force2_send", method: "POST", body: ["code": code])
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw makeError("接口返回异常")
+        }
+        if let ok = obj["ok"] as? Bool, !ok {
+            throw makeError((obj["error"] as? String) ?? "下发失败")
+        }
+        return obj
+    }
+
+    func loadForce2Schedules() async throws -> [Force2Schedule] {
+        let data = try await forceRequest("/force2_schedules")
+        return try JSONDecoder().decode([Force2Schedule].self, from: data)
+    }
+
+    func createForce2Schedule(code: String, intervalMin: Double, devices: [String], startAt: Double, endAt: Double) async throws -> Force2Schedule {
+        let data = try await forceRequest(
+            "/force2_schedules",
+            method: "POST",
+            body: [
+                "code": code,
+                "interval_min": intervalMin,
+                "devices": devices,
+                "start_at": startAt,
+                "end_at": endAt
+            ]
+        )
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let job = obj["job"],
+              let jobData = try? JSONSerialization.data(withJSONObject: job) else {
+            throw makeError("接口返回异常")
+        }
+        return try JSONDecoder().decode(Force2Schedule.self, from: jobData)
+    }
+
+    func deleteForce2Schedule(id: String) async throws {
+        let data = try await forceRequest("/force2_schedules/delete", method: "POST", body: ["id": id])
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let ok = obj["ok"] as? Bool, !ok {
+            throw makeError((obj["error"] as? String) ?? "停止失败")
+        }
     }
 
     func loadOverview() async {
