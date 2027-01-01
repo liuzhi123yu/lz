@@ -28,11 +28,11 @@ struct KoulingConsoleView: View {
     @AppStorage("console_last_send_code") private var sendCode: String = ""
     @State private var sendMessage = ""
     @State private var sendBusy = false
-    @State private var scheduleCode = ""
-    @State private var intervalText = "5"
-    @State private var startDate = Date()
+
+    @State private var intervalText = "11"
+    @State private var startDate: Date = KoulingConsoleView.defaultStartDate()
     @State private var endDate: Date = KoulingConsoleView.defaultEndDate()
-    @State private var startsImmediately = true
+    @State private var startsImmediately = false
     @State private var scheduleMessage = ""
     @State private var scheduleBusy = false
     @State private var schedules: [Force2Schedule] = []
@@ -67,19 +67,30 @@ struct KoulingConsoleView: View {
         }
     }
 
-    // 默认结束时间：当天 23:50（已过则次日 23:50）
-    private static func defaultEndDate() -> Date {
+    // 默认开始时间：当天 05:58（已过则次日 05:58）
+    private static func defaultStartDate() -> Date {
         let cal = Calendar.current
         let now = Date()
         var comps = cal.dateComponents([.year, .month, .day], from: now)
+        comps.hour = 5
+        comps.minute = 58
+        comps.second = 0
+        var d = cal.date(from: comps) ?? now.addingTimeInterval(3600)
+        if d <= now {
+            d = cal.date(byAdding: .day, value: 1, to: d) ?? d
+        }
+        return d
+    }
+
+    // 默认结束时间：开始当天 23:50
+    private static func defaultEndDate() -> Date {
+        let cal = Calendar.current
+        let start = defaultStartDate()
+        var comps = cal.dateComponents([.year, .month, .day], from: start)
         comps.hour = 23
         comps.minute = 50
         comps.second = 0
-        let today = cal.date(from: comps) ?? now.addingTimeInterval(3600)
-        if today <= now {
-            return cal.date(byAdding: .day, value: 1, to: today) ?? today
-        }
-        return today
+        return cal.date(from: comps) ?? start.addingTimeInterval(3600)
     }
 
     private var header: some View {
@@ -155,7 +166,7 @@ struct KoulingConsoleView: View {
                 }
                 .padding(.bottom, 12)
                 HStack(spacing: 10) {
-                    TextField("输入口令", text: $scheduleCode)
+                    TextField("输入口令", text: $sendCode)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
                         .font(.app(17))
@@ -316,7 +327,7 @@ struct KoulingConsoleView: View {
     }
 
     private func createSchedule() {
-        let code = koulingNormalize(scheduleCode)
+        let code = koulingNormalize(sendCode)
         if let error = koulingValidate(code) {
             scheduleMessage = error
             return
@@ -342,7 +353,6 @@ struct KoulingConsoleView: View {
                     startAt: start,
                     endAt: end
                 )
-                scheduleCode = ""
                 scheduleMessage = "已创建定时任务"
                 await refreshSchedules()
             } catch {
