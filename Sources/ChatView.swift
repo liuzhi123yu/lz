@@ -929,7 +929,7 @@ struct ChatDetailView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("屏蔽后该群将不再显示在群列表中")
+            Text("屏蔽后将停止监控该群口令")
         }
         .sheet(isPresented: $showBlockWords) {
             BlockWordsSheet(gid: gid, words: $blockWords)

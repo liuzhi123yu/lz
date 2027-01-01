@@ -31,7 +31,7 @@ struct KoulingConsoleView: View {
     @State private var scheduleCode = ""
     @State private var intervalText = "5"
     @State private var startDate = Date()
-    @State private var endDate = Calendar.current.date(byAdding: .hour, value: 1, to: Date()) ?? Date().addingTimeInterval(3600)
+    @State private var endDate: Date = KoulingConsoleView.defaultEndDate()
     @State private var startsImmediately = true
     @State private var scheduleMessage = ""
     @State private var scheduleBusy = false
@@ -67,6 +67,21 @@ struct KoulingConsoleView: View {
         }
     }
 
+    // 默认结束时间：当天 23:50（已过则次日 23:50）
+    private static func defaultEndDate() -> Date {
+        let cal = Calendar.current
+        let now = Date()
+        var comps = cal.dateComponents([.year, .month, .day], from: now)
+        comps.hour = 23
+        comps.minute = 50
+        comps.second = 0
+        let today = cal.date(from: comps) ?? now.addingTimeInterval(3600)
+        if today <= now {
+            return cal.date(byAdding: .day, value: 1, to: today) ?? today
+        }
+        return today
+    }
+
     private var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 4) {
@@ -77,20 +92,6 @@ struct KoulingConsoleView: View {
                     .font(.app(15))
                     .foregroundColor(cFaint)
             }
-            Spacer(minLength: 12)
-            Button {
-                Task { await refreshSchedules() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundColor(Color(hex: 0x5B6068))
-                    .frame(width: 42, height: 42)
-                    .background(Circle().fill(Color.white))
-                    .overlay(Circle().stroke(cLine, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .disabled(loadingSchedules)
-            .accessibilityLabel("刷新定时任务")
         }
         .padding(.horizontal, 4)
         .padding(.top, 6)
@@ -376,7 +377,7 @@ struct KoulingConsoleView: View {
         guard timestamp > 0 else { return "待定" }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日 HH:mm"
+        formatter.dateFormat = "M月d日 HH:mm:ss"
         return formatter.string(from: Date(timeIntervalSince1970: timestamp))
     }
 
